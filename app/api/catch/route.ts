@@ -3,23 +3,66 @@ import { supabase } from '@/lib/supabase';
 import nodemailer from 'nodemailer';
 import { normalizeSubmission } from '@/lib/submissions';
 
-export async function POST(req: NextRequest) {
-  if (!process.env.TERMINAL_INGEST_KEY || req.headers.get('x-terminal-key') !== process.env.TERMINAL_INGEST_KEY) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, x-terminal-key',
+};
+const APPROVED_SOURCE_EMAILS = new Set([
+  'courseregistration.csda@gmail.com',
+  'horizonenrollments.csda@gmail.com',
+]);
 
+function jsonWithCors(body: unknown, status: number) {
+  return NextResponse.json(body, { status, headers: CORS_HEADERS });
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
+export async function POST(req: NextRequest) {
   let payload: Record<string, any>;
   try {
     payload = await req.json();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Expected a JSON object');
   } catch {
-    return NextResponse.json({ error: 'Expected a JSON object' }, { status: 400 });
+    return jsonWithCors({ error: 'Expected a JSON object' }, 400);
   }
 
+  const sourceEmail = String(payload.source_email || '').trim().toLowerCase();
+  const incomingAppId = String(payload.app_id || payload.app_source || '').trim().toLowerCase();
+  const hasContact = ['email', 'client_email', 'parentEmail', 'phone', 'client_phone', 'parentPhone']
+    .some((field) => String(payload[field] ?? '').trim().length > 0);
+  if (!hasContact) return jsonWithCors({ error: 'At least one contact identifier is required' }, 400);
+
+  const suppliedKey = req.headers.get('x-terminal-key');
+  const legacyKeyAccepted = Boolean(
+    process.env.TERMINAL_INGEST_KEY && suppliedKey === process.env.TERMINAL_INGEST_KEY,
+  );
+  let sourceEmailApproved = APPROVED_SOURCE_EMAILS.has(sourceEmail);
+
+  if (!sourceEmailApproved && !legacyKeyAccepted && incomingAppId) {
+    const { data, error } = await supabase
+      .from('registered_apps')
+      .select('id')
+      .eq('app_id', incomingAppId)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (error) return jsonWithCors({ error: error.message }, 500);
+    sourceEmailApproved = Boolean(data);
+  }
+
+  if (!sourceEmailApproved && !legacyKeyAccepted) {
+    return jsonWithCors({ error: 'Unverified source' }, 403);
+  }
+
+  payload.app_id = incomingAppId || 'unknown';
   const submission = normalizeSubmission(payload);
   const { data, error } = await supabase.from('submissions').insert(submission).select('id').single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  if (error) return jsonWithCors({ error: error.message }, 400);
 
+  // Keep the existing auto-reply and Gmail backup behavior after the insert.
   const host = process.env.SMTP_HOST;
   if (host) {
     const transporter = nodemailer.createTransport({
@@ -39,5 +82,5 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, id: data.id }, { status: 201 });
+  return jsonWithCors({ ok: true, id: data.id }, 201);
 }
