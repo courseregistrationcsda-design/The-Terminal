@@ -13,7 +13,8 @@ npm run dev
 Configure these environment variables before use:
 
 - `TERMINAL_LOGIN_PASSWORD`: shared workspace password (required to enable the login gate).
-- `TERMINAL_INGEST_KEY`: secret required by `POST /api/catch` in `x-terminal-key`.
+- `TERMINAL_INGEST_KEY`: secret required by `POST /api/catch` in `x-terminal-key` and the forwarding endpoint.
+- `TERMINAL_CATCH_URL`: full URL of the downstream Terminal catcher (for example, `https://your-terminal.example/api/catch`), called by `POST /api/submit-to-terminal`.
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Supabase browser credentials for Realtime. Enable Realtime for `public.submissions` and apply appropriate read-only RLS policies to the anon key.
 - `SUPABASE_SERVICE_ROLE_KEY`: server-only key used by server API routes. Never expose it with a `NEXT_PUBLIC_` prefix.
 - Optional email: `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, `AUTO_REPLY_SUBJECT`, `AUTO_REPLY_TEXT`, and `FORWARD_TO_GMAIL`.
