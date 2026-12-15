@@ -4,7 +4,7 @@
  * so a new source field cannot cause a Postgres "unknown column" insert error.
  */
 export function normalizeSubmission(payload: Record<string, any>) {
-  const appId = payload.app_id || payload.app_source || 'unknown';
+  const appId = String(payload.app_id || payload.app_source || 'unknown').trim().toLowerCase() || 'unknown';
   const registrarNotes = payload.registrar_notes ?? payload.notes ?? null;
   const rawPayload = payload.raw_payload && typeof payload.raw_payload === 'object' && !Array.isArray(payload.raw_payload)
     ? { ...payload, ...payload.raw_payload }
