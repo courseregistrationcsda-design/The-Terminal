@@ -123,14 +123,19 @@ function findSubmission(submissions: Record<string, any>[], subject: string, sen
 }
 
 export async function GET(request: NextRequest) {
-  const supabase = createServerSupabase();
-  const submissionId = request.nextUrl.searchParams.get('submissionId');
-  if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
-  const { data, error } = await supabase.from('submission_emails')
-    .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at')
-    .eq('submission_id', submissionId).order('sent_at', { ascending: true });
-  if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true, emails: data || [] });
+  try {
+    const supabase = createServerSupabase();
+    const submissionId = request.nextUrl.searchParams.get('submissionId');
+    if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
+    const { data, error } = await supabase.from('submission_emails')
+      .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at')
+      .eq('submission_id', submissionId).order('sent_at', { ascending: true });
+    if (error) throw new Error(error.message);
+    return NextResponse.json({ ok: true, emails: data || [] });
+  } catch (err: any) {
+    const detail = err?.responseText || err?.message || String(err);
+    return NextResponse.json({ ok: false, error: detail }, { status: 500 });
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -141,11 +146,22 @@ export async function POST(request: NextRequest) {
   } catch { /* An empty body syncs the recent inbox. */ }
   const requestedSubmissionId = typeof requestBody.submissionId === 'string' ? requestBody.submissionId : '';
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
-  const user = process.env.SMTP_USER || process.env.GMAIL_USER;
-  const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  if (!user || !pass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, matchedSenders: [], newInboundReplies: [] });
+  const imapUser = process.env.SMTP_USER || process.env.GMAIL_USER;
+  const imapPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
+  if (!imapUser || !imapPass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, matchedSenders: [], newInboundReplies: [] });
+  const imapHost = (process.env.IMAP_HOST || process.env.SMTP_HOST || 'imap.gmail.com')
+    .replace(/^https?:\/\//i, '')
+    .replace(/^smtp\./i, 'imap.')
+    .split('/')[0]
+    .trim() || 'imap.gmail.com';
 
-  const client = new ImapFlow({ host: 'gmail.com', port: 993, secure: true, auth: { user, pass }, logger: false });
+  const client = new ImapFlow({
+    host: imapHost,
+    port: 993,
+    secure: true,
+    auth: { user: imapUser, pass: imapPass },
+    logger: false,
+  });
   let syncedCount = 0;
   let scannedCount = 0;
   let matchedCount = 0;
@@ -178,7 +194,7 @@ export async function POST(request: NextRequest) {
 
     const { data: submissions, error: submissionsError } = await supabase.from('submissions')
       .select('id, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(200);
-    if (submissionsError) return NextResponse.json({ ok: false, error: submissionsError.message }, { status: 500 });
+    if (submissionsError) throw new Error(submissionsError.message);
     const candidateSubmissions = (submissions || []).filter((submission: Record<string, any>) => {
       if (requestedSubmissionId && String(submission.id) !== requestedSubmissionId) return false;
       if (requestedClientEmail && !requestedSubmissionId) {
@@ -203,7 +219,7 @@ export async function POST(request: NextRequest) {
       const messageId = String(msg.envelope.messageId || `${submission.id}-${externalSenderEmail}-${createHash('sha256').update(rawSource).digest('hex')}`).trim();
       const { data: existing, error: lookupError } = await supabase.from('submission_emails')
         .select('id').eq('message_id', messageId).maybeSingle();
-      if (lookupError) return NextResponse.json({ ok: false, error: lookupError.message }, { status: 500 });
+      if (lookupError) throw new Error(lookupError.message);
       if (existing) continue;
 
       const body = cleanReplyBody(rawSource);
@@ -211,24 +227,22 @@ export async function POST(request: NextRequest) {
         submission_id: submission.id,
         direction: 'inbound',
         sender_email: externalSenderEmail,
-        recipient_email: user.toLowerCase(),
+        recipient_email: imapUser.toLowerCase(),
         subject,
         body,
         message_id: messageId,
         sent_at: sentAtIso,
       });
-      if (insertError) {
-        console.error('Unable to insert inbound reply into submission_emails:', insertError);
-        return NextResponse.json({ ok: false, error: insertError.message }, { status: 500 });
-      }
+      if (insertError) throw new Error(insertError.message);
       syncedCount += 1;
       newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject });
     }
 
     return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies });
-  } catch (error) {
-    console.error('Gmail IMAP sync failed:', error);
-    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'Unable to sync the Gmail inbox.', scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies }, { status: 502 });
+  } catch (err: any) {
+    console.error('Gmail IMAP sync failed:', err);
+    const detail = err?.responseText || err?.message || String(err);
+    return NextResponse.json({ ok: false, error: detail }, { status: 500 });
   } finally {
     try { await client.logout(); } catch { /* connection may already be closed */ }
   }
