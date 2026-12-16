@@ -11,7 +11,7 @@ function escapeHtml(value: string): string {
 
 function normalizeMessageId(value: unknown): string {
   if (typeof value !== 'string') return '';
-  const id = value.trim().replace(/^<|>$/g, '');
+  const id = value.trim().replace(/^in:/i, '').replace(/^<|>$/g, '');
   return id ? `<${id}>` : '';
 }
 
@@ -42,17 +42,37 @@ export async function POST(request: NextRequest) {
   const body = typeof payload.body === 'string' ? payload.body.trim() : '';
   const replyTo = 'courseregistration.csda@gmail.com';
   const appName = typeof payload.appName === 'string' ? payload.appName.trim() : '';
-  const requestedInReplyTo = typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
-  const rootSubject = typeof payload.rootSubject === 'string' ? payload.rootSubject.trim() : '';
+  const requestedInReplyTo = typeof payload.in_reply_to === 'string' ? payload.in_reply_to.trim() : typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
+  let rootSubject = typeof payload.rootSubject === 'string' ? payload.rootSubject.trim() : '';
+  const threadLocked = payload.threadLocked === true;
   const inReplyTo = requestedInReplyTo ? normalizeMessageId(requestedInReplyTo) : '';
   const submissionId = typeof payload.submissionId === 'string' ? payload.submissionId.trim() : '';
   let targetInReplyTo = inReplyTo;
+  let storedTargetMessageId = requestedInReplyTo;
+  let lockedReferences: string[] = [];
+  if (threadLocked) {
+    if (!submissionId) return NextResponse.json({ ok: false, error: 'A submission is required for a thread-locked schedule copy.' }, { status: 400 });
+    const [{ data: recentRows, error: recentError }, { data: firstRows, error: firstError }] = await Promise.all([
+      supabase.from('submission_emails').select('subject,message_id,sent_at').eq('submission_id', submissionId).order('sent_at', { ascending: false }).limit(200),
+      supabase.from('submission_emails').select('subject').eq('submission_id', submissionId).order('sent_at', { ascending: true }).limit(1),
+    ]);
+    if (recentError || firstError) return NextResponse.json({ ok: false, error: 'Unable to resolve the existing email thread.' }, { status: 500 });
+    const rows = [...(recentRows || [])].reverse();
+    const latestThreadMessage = recentRows?.find((message) => typeof message.message_id === 'string' && message.message_id.trim());
+    const earliestSubject = firstRows?.find((message) => typeof message.subject === 'string' && message.subject.trim())?.subject?.trim() || '';
+    if (!latestThreadMessage || !earliestSubject) return NextResponse.json({ ok: false, error: 'No existing email thread is available; refusing to create a new thread.' }, { status: 409 });
+    storedTargetMessageId = latestThreadMessage.message_id;
+    targetInReplyTo = normalizeMessageId(latestThreadMessage.message_id);
+    rootSubject = earliestSubject;
+    lockedReferences = collectMessageIds(rows.map((message) => message.message_id));
+  }
   if (rootSubject) subject = `Re: ${rootSubject.replace(/^(?:(?:re|fwd):\s*)+/i, '').trim()}`;
   let targetReferences = '';
-  const suppliedReferences = collectMessageIds(payload.referencesChain);
+  const suppliedReferences = collectMessageIds(payload.references ?? payload.referencesChain);
+  const allSuppliedReferences = [...lockedReferences, ...suppliedReferences];
   if (!targetInReplyTo && submissionId) {
     const { data: latest } = await supabase.from('submission_emails').select('message_id,sender_email,recipient_email').eq('submission_id', submissionId).order('sent_at', { ascending: false }).limit(1).maybeSingle();
-    if (latest?.message_id) targetInReplyTo = normalizeMessageId(latest.message_id);
+    if (latest?.message_id) { targetInReplyTo = normalizeMessageId(latest.message_id); storedTargetMessageId = latest.message_id; }
   }
   const storeOutbound = async (senderEmail: string, messageId: string | null) => {
     if (!submissionId) return null;
@@ -92,12 +112,13 @@ export async function POST(request: NextRequest) {
   if (targetInReplyTo) {
     if (!submissionId) return NextResponse.json({ ok: false, error: 'A submission is required to validate email threading.' }, { status: 400 });
     const rawTarget = targetInReplyTo.replace(/^<|>$/g, '');
+    const databaseTarget = storedTargetMessageId || requestedInReplyTo;
     let { data: priorMessage } = await supabase.from('submission_emails')
       .select('id,submission_id,sender_email,recipient_email,message_id')
       .eq('submission_id', submissionId)
-      .eq('message_id', requestedInReplyTo)
+      .eq('message_id', databaseTarget)
       .maybeSingle();
-    if (!priorMessage && rawTarget !== requestedInReplyTo) {
+    if (!priorMessage && rawTarget !== databaseTarget) {
       const result = await supabase.from('submission_emails')
         .select('id,submission_id,sender_email,recipient_email,message_id')
         .eq('submission_id', submissionId)
@@ -110,7 +131,7 @@ export async function POST(request: NextRequest) {
     if (!priorMessage || !recipientMatches) {
       return NextResponse.json({ ok: false, error: 'The reply target does not belong to this recipient thread.' }, { status: 400 });
     }
-    const chain = [...suppliedReferences, targetInReplyTo].filter((id, index, list) => list.indexOf(id) === index);
+    const chain = [...allSuppliedReferences, targetInReplyTo].filter((id, index, list) => list.indexOf(id) === index);
     targetReferences = chain.join(' ');
   }
   if (!EMAIL_PATTERN.test(to)) {

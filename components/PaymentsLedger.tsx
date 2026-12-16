@@ -29,6 +29,7 @@ type PaymentsLedgerProps = {
   appId: string;
   studentName: string;
   netTotal: number;
+  recipientEmail: string;
   originalSchedule: ScheduleTranche[];
   onPaymentRecorded?: () => void | Promise<void>;
   onScheduleUpdated?: (latestSchedule: ScheduleVersion | null) => void;
@@ -36,7 +37,7 @@ type PaymentsLedgerProps = {
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, originalSchedule, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
+export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, recipientEmail, originalSchedule, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [latestSchedule, setLatestSchedule] = useState<ScheduleVersion | null>(null);
   const [previewSchedule, setPreviewSchedule] = useState<ScheduleTranche[]>([]);
@@ -52,6 +53,8 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [scheduleCopyState, setScheduleCopyState] = useState<'ready' | 'sending' | 'sent' | 'error' | ''>('');
+  const [scheduleCopyError, setScheduleCopyError] = useState('');
   const scheduleUpdatedRef = useRef(onScheduleUpdated);
   scheduleUpdatedRef.current = onScheduleUpdated;
 
@@ -168,6 +171,8 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       if (!response.ok) throw new Error(result.error || (response.status === 409 ? 'Duplicate OR / Bank Reference #.' : 'Unable to record payment.'));
       const updatedVersion = result.latestSchedule && typeof result.latestSchedule === 'object' ? result.latestSchedule as ScheduleVersion : null;
       setLatestSchedule(updatedVersion);
+      setScheduleCopyState(updatedVersion && recipientEmail ? 'ready' : '');
+      setScheduleCopyError('');
       scheduleUpdatedRef.current?.(updatedVersion);
       await refreshPayments();
       setConfirmOpen(false);
@@ -182,6 +187,33 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       setError(caught instanceof Error ? caught.message : 'Unable to record payment.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function sendUpdatedScheduleCopy() {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    const version = latestSchedule;
+    if (!version || !recipientEmail || scheduleCopyState === 'sending') return;
+    setScheduleCopyState('sending');
+    setScheduleCopyError('');
+    try {
+      const threadResponse = await fetch(`/api/sync-emails?submissionId=${encodeURIComponent(submissionId)}`);
+      const threadResult = await threadResponse.json().catch(() => ({}));
+      const thread = Array.isArray(threadResult.emails) ? threadResult.emails.filter((email: any) => String(email.submission_id) === String(submissionId)) : [];
+      const ordered = [...thread].sort((a: any, b: any) => new Date(a.sent_at || 0).getTime() - new Date(b.sent_at || 0).getTime());
+      const latest = [...ordered].reverse().find((email: any) => typeof email.message_id === 'string' && email.message_id.trim());
+      const originalSubject = ordered.find((email: any) => typeof email.subject === 'string' && email.subject.trim())?.subject?.trim();
+      if (!latest?.message_id || !originalSubject) throw new Error('No existing email thread found. The schedule copy was not sent to avoid creating a new thread.');
+      const subject = /^Re:/i.test(originalSubject) ? originalSubject : `Re: ${originalSubject}`;
+      const scheduleLines = (version.schedule_snapshot || []).map((stage: any) => `${stage.stage}: ${stage.dueDate || '—'} · ${stage.share || ''} · ₱${Number(stage.paidAmount ?? stage.amountDue ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · ${stage.status || 'UNPAID'}${stage.orReference ? ` · OR ${stage.orReference}` : ''}`).join('\\n');
+      const messageBody = `Updated payment schedule for ${studentName || 'the student'} (Ref ${referenceId})\\n${version.version_label}\\nNet total: ${money(Number(version.net_total))}\\nTotal paid: ${money(Number(version.total_paid))}\\nBalance due: ${money(Number(version.balance_due))}\\n\\n${scheduleLines}`;
+      const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: recipientEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body: messageBody }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Unable to send schedule copy in the existing thread.');
+      setScheduleCopyState('sent');
+    } catch (caught) {
+      setScheduleCopyError(caught instanceof Error ? caught.message : 'Unable to send schedule copy.');
+      setScheduleCopyState('error');
     }
   }
 
@@ -205,6 +237,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
     {error && !confirmOpen && <div role="alert" className="mx-3 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-white px-4 py-3 text-xs"><span>Total received <strong className="tabular-nums">{money(totalReceived)}</strong></span><span className="rounded-md bg-amber-50 px-3 py-2 font-bold text-zinc-900">Balance still due · {money(balance)}</span></div>
+    {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="hidden rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold md:inline-flex">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
 
     <div className="payment-entry-form hidden border-t bg-zinc-50 p-3 print:hidden md:block">
       <form onSubmit={handleOpenConfirmModal} className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
