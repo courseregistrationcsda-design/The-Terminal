@@ -781,3 +781,53 @@
     gap: 10px;
   }
 }
+
+@media print {
+  @page { size: A4 portrait; margin: 12mm; }
+  html, body { width: 100% !important; min-height: 0 !important; background: #fff !important; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .brand-workspace * { visibility: hidden !important; }
+  .mobile-app-sidebar, .submission-drawer-backdrop { display: none !important; }
+  .submission-modal-layer {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .submission-modal-layer > aside {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+  .submission-modal-layer > aside > .space-y-7 > *:not(.enrollment-print-sheet) { display: none !important; }
+  .enrollment-print-sheet, .enrollment-print-sheet * { visibility: visible !important; }
+  .enrollment-print-sheet {
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-inside: auto;
+  }
+  .enrollment-print-sheet .overflow-x-auto { overflow: visible !important; }
+  .enrollment-print-sheet table { width: 100% !important; min-width: 0 !important; table-layout: fixed; font-size: 7px !important; }
+  .enrollment-print-sheet th, .enrollment-print-sheet td { padding: 3px !important; overflow-wrap: anywhere; }
+  .payment-entry-form, .print\:hidden, button { display: none !important; }
+  .enrollment-payment-section, .enrollment-print-sheet section, .enrollment-print-sheet footer { break-inside: avoid; }
+}

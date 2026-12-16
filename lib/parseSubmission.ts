@@ -9,7 +9,16 @@ export type PaymentScheduleItem = {
   label: string;
   amount: number;
   due: string;
+  stage: string;
+  dueDate: string;
+  share: string;
+  gross: number;
+  discount: number;
+  amountDue: number;
+  ifLateAmount: number;
 };
+
+export type EnrolledCourse = { course: string; subtitle?: string; hours?: string | number; rate: number };
 
 export type SubmissionExtraField = {
   key: string;
@@ -37,6 +46,15 @@ export type ParsedSubmissionDetails = {
   paymentPlanTitle: string;
   paymentSchedule: PaymentScheduleItem[];
   paymentTotal: number | string | undefined;
+  enrolledCourses: EnrolledCourse[];
+  grossSubtotal: number;
+  discountLabel: string;
+  discountAmount: number;
+  totalPayable: number;
+  scheduleSummary: string;
+  sessionDates: string[];
+  agreementsAccepted: string[];
+  submittedAt: string;
   savingsLabel: string;
   extraFields: SubmissionExtraField[];
 };
@@ -123,6 +141,13 @@ function normalizePaymentSchedule(value: unknown): PaymentScheduleItem[] {
       label: asText(firstValue(item.label, item.title, item.name, item.description, item.milestone, item.milestoneName, item.tranche, item.trancheLabel, item.installment, item.installmentLabel, `Payment ${index + 1}`)),
       amount: amount ?? 0,
       due: due || '—',
+      stage: asText(firstValue(item.stage, item.label, item.title, item.name, `Payment ${index + 1}`)),
+      dueDate: due || '—',
+      share: asText(firstValue(item.share, item.percentage, item.percent, '')),
+      gross: 0,
+      discount: 0,
+      amountDue: amount ?? 0,
+      ifLateAmount: 0,
     }];
   }).filter((line) => line.amount > 0 || line.due !== '—');
 }
@@ -224,6 +249,45 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     quoteLines.push({ id: 'quote-total', label: 'Total', price: total });
   }
 
+  const rawCourseSource = firstValue(payload.courses, payload.enrolledCourses, quote.courses, quote.lines);
+  const enrolledCourses: EnrolledCourse[] = Array.isArray(rawCourseSource) ? rawCourseSource.flatMap((entry: unknown) => {
+    const item = asRecord(entry);
+    const rate = numberFromAmount(firstValue(item.rate, item.price, item.amount, item.total));
+    const course = asText(firstValue(item.course, item.name, item.title, item.label, item.description));
+    if (!course || rate === undefined || rate <= 0) return [];
+    const hours = firstValue(item.hours, item.durationHours, item.duration, item.sessions);
+    return [{ course, ...(asText(firstValue(item.subtitle, item.description)) ? { subtitle: asText(firstValue(item.subtitle, item.description)) } : {}), ...(typeof hours === 'number' || typeof hours === 'string' ? { hours } : {}), rate }];
+  }) : [];
+  if (!enrolledCourses.length) {
+    const positiveQuoteCourses = quoteLines.filter(line => typeof line.price === 'number' ? line.price > 0 : numberFromAmount(line.price) !== undefined && Number(numberFromAmount(line.price)) > 0)
+      .filter(line => !/^(total|subtotal|discount|less)/i.test(line.label));
+    positiveQuoteCourses.forEach(line => enrolledCourses.push({ course: line.label, rate: Number(numberFromAmount(line.price) || 0) }));
+  }
+  if (!enrolledCourses.length && planLabel) {
+    const fallbackRate = numberFromAmount(firstValue(payload.grossSubtotal, payload.subtotal, quote.subtotal, payload.totalPayable, payload.total, quote.total));
+    enrolledCourses.push({ course: planLabel, rate: fallbackRate || 0 });
+  }
+  const courseSum = enrolledCourses.reduce((sum, course) => sum + course.rate, 0);
+  const grossSubtotal = numberFromAmount(firstValue(payload.grossSubtotal, payload.gross_subtotal, payload.subtotal, quote.grossSubtotal, quote.subtotal)) ?? courseSum;
+  const rawDiscount = asRecord(payload.discount);
+  const discountLabelSource = asText(firstValue(payload.discountLabel, payload.discount_label, rawDiscount.label, rawDiscount.name, payload.promoName, payload.discount, payload.promo));
+  const discountPercent = numberFromAmount(firstValue(payload.discountPercent, payload.discount_percent, rawDiscount.percent, rawDiscount.percentage)) ?? (Number(discountLabelSource.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] || 0) || undefined);
+  const discountAmount = numberFromAmount(firstValue(payload.discountAmount, payload.discount_amount, rawDiscount.amount, quote.discountAmount, quote.discount, typeof payload.discount === 'number' ? payload.discount : undefined)) ?? (discountPercent !== undefined ? Math.round(grossSubtotal * discountPercent / 100 * 100) / 100 : 0);
+  const discountLabel = asText(firstValue(payload.discountLabel, payload.discount_label, rawDiscount.label, rawDiscount.name, payload.promoName, typeof payload.discount === 'string' ? payload.discount : undefined, payload.promo, discountAmount > 0 ? 'Discount' : ''));
+  const payableExplicit = numberFromAmount(firstValue(payload.totalPayable, payload.total_payable, payload.amountDue, payload.total, quote.total));
+  let totalPayable = payableExplicit ?? Math.max(0, grossSubtotal - discountAmount);
+  let scheduleSummary = asText(firstValue(payload.scheduleSummary, payload.schedule_summary, payload.classSchedule, payload.scheduleLabel));
+  const rawSessionDates = firstValue(payload.sessionDates, payload.session_dates, payload.sessions);
+  const sessionDates = Array.isArray(rawSessionDates) ? rawSessionDates.map(item => asText(firstValue(asRecord(item).date, asRecord(item).startsAt, asRecord(item).startDate, item))).filter(Boolean) : [];
+  const rawAgreements = firstValue(payload.agreementsAccepted, payload.agreements_accepted, payload.policiesAgreed, payload.policies_agreed);
+  const agreementRecord = asRecord(rawAgreements);
+  const agreementsAccepted = Array.isArray(rawAgreements) ? rawAgreements.map(item => asText(firstValue(asRecord(item).label, asRecord(item).name, item))).filter(Boolean)
+    : rawAgreements && typeof rawAgreements === 'object' ? Object.entries(agreementRecord).filter(([, value]) => Boolean(value)).map(([key]) => titleCase(key))
+      : rawAgreements === true ? ['Privacy Policy', 'Terms and Conditions'] : rawAgreements ? [asText(rawAgreements)] : [];
+  if (payload.privacyPolicyAccepted || payload.privacy_policy_accepted) agreementsAccepted.push('Privacy Policy');
+  if (payload.termsAccepted || payload.terms_and_conditions_accepted || payload.terms_accepted) agreementsAccepted.push('Terms and Conditions');
+  const submittedAt = asText(firstValue(submission.created_at, payload.submittedAt, payload.submitted_at));
+
   const extractedPaymentPlanTitle = asText(firstValue(
     payload.paymentPlan, payload.paymentOption, payload.paymentScheduleLabel, payload.installmentPlan,
     quote.paymentPlan, quote.paymentOption,
@@ -235,7 +299,8 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   }, [] as PaymentScheduleItem[]);
   const explicitPaymentTotal = numberFromAmount(firstValue(payload.total, quote.total, payload.amountDue));
   const scheduleSum = explicitSchedule.reduce((sum, item) => sum + item.amount, 0);
-  const paymentTotal = explicitPaymentTotal ?? (explicitSchedule.length ? scheduleSum : undefined);
+  if (totalPayable === 0 && scheduleSum > 0) totalPayable = scheduleSum;
+  const paymentTotal = totalPayable || explicitPaymentTotal || (explicitSchedule.length ? scheduleSum : undefined);
   const allPayloadStrings = collectStrings(payload).join(' ').toLowerCase();
   const planKeywords = `${extractedPaymentPlanTitle} ${allPayloadStrings}`.toLowerCase();
   let paymentSchedule = explicitSchedule;
@@ -248,18 +313,33 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
       const down = Math.round(total * 0.5);
       const mid = Math.round(total * 0.3);
       paymentSchedule = [
-        { stageNumber: 1, label: '50% down', amount: down, due: "On confirmation (within 3 days of registrar's call)" },
-        { stageNumber: 2, label: '30% mid-term', amount: mid, due: 'Mid-term (Before session 6)' },
-        { stageNumber: 3, label: '20% final', amount: total - down - mid, due: 'Final stage (Before session 8)' },
+        { stageNumber: 1, label: '50% down', amount: down, due: "On confirmation (within 3 days of registrar's call)", stage: 'Down payment', dueDate: "On confirmation (within 3 days of registrar's call)", share: '50%', gross: 0, discount: 0, amountDue: down, ifLateAmount: 0 },
+        { stageNumber: 2, label: '30% mid-term', amount: mid, due: 'Mid-term (Before session 6)', stage: 'Mid-term (Before session 6)', dueDate: 'Mid-term (Before session 6)', share: '30%', gross: 0, discount: 0, amountDue: mid, ifLateAmount: 0 },
+        { stageNumber: 3, label: '20% final', amount: total - down - mid, due: 'Final stage (Before session 8)', stage: 'Final (Before session 8)', dueDate: 'Final stage (Before session 8)', share: '20%', gross: 0, discount: 0, amountDue: total - down - mid, ifLateAmount: 0 },
       ];
     } else if (isTwoPart) {
       paymentSchedule = [
-        { stageNumber: 1, label: '50% first installment', amount: half, due: "On confirmation (within 3 days of registrar's call)" },
-        { stageNumber: 2, label: '50% second installment', amount: total - half, due: 'Mid-term (Before session 6)' },
+        { stageNumber: 1, label: '50% first installment', amount: half, due: "On confirmation (within 3 days of registrar's call)", stage: 'Down payment', dueDate: "On confirmation (within 3 days of registrar's call)", share: '50%', gross: 0, discount: 0, amountDue: half, ifLateAmount: 0 },
+        { stageNumber: 2, label: '50% second installment', amount: total - half, due: 'Mid-term (Before session 6)', stage: 'Mid-term', dueDate: 'Mid-term (Before session 6)', share: '50%', gross: 0, discount: 0, amountDue: total - half, ifLateAmount: 0 },
       ];
     } else {
-      paymentSchedule = [{ stageNumber: 1, label: '100% full payment', amount: total, due: "On confirmation (within 3 days of registrar's call)" }];
+      paymentSchedule = [{ stageNumber: 1, label: '100% full payment', amount: total, due: "On confirmation (within 3 days of registrar's call)", stage: 'Full payment', dueDate: "On confirmation (within 3 days of registrar's call)", share: '100%', gross: 0, discount: 0, amountDue: total, ifLateAmount: 0 }];
     }
+  }
+  paymentSchedule = paymentSchedule.map(item => {
+    const shareNumber = Number(String(item.share || '').replace('%', '').trim());
+    const ratio = Number.isFinite(shareNumber) && shareNumber > 0 ? (shareNumber > 1 ? shareNumber / 100 : shareNumber) : (totalPayable > 0 ? item.amount / totalPayable : 0);
+    const amountDue = item.amountDue || item.amount;
+    const money = (value: number) => Math.round(value * 100) / 100;
+    return { ...item, stage: item.stage || item.label, dueDate: item.dueDate || item.due, share: item.share || `${Math.round(ratio * 100)}%`, gross: money(grossSubtotal * ratio), discount: money(discountAmount * ratio), amountDue, ifLateAmount: money(amountDue * 1.03) };
+  });
+  if (!scheduleSummary && sessionDates.length) {
+    const firstDate = new Date(sessionDates[0]); const lastDate = new Date(sessionDates[sessionDates.length - 1]);
+    const dateLabel = (date: Date) => Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const count = numberFromAmount(firstValue(payload.sessionCount, payload.totalSessions, payload.numberOfSessions)) || sessionDates.length;
+    const hours = asText(firstValue(payload.hoursPerSession, payload.sessionHours, payload.durationHours));
+    const time = asText(firstValue(payload.classTime, payload.sessionTime, payload.time));
+    scheduleSummary = `${count} sessions · ${dateLabel(firstDate)}${dateLabel(lastDate) ? ` → ${dateLabel(lastDate)}` : ''}${hours ? ` · ${hours} hrs each` : ''}${time ? ` · ${time}` : ''}`;
   }
   const paymentPlanTitle = extractedPaymentPlanTitle || (paymentSchedule.length > 1 ? 'Installment plan' : paymentTotal && paymentTotal > 0 ? 'Full payment' : '');
   const declaredSavings = numberFromAmount(payload.savings);
@@ -294,6 +374,15 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     paymentPlanTitle,
     paymentSchedule,
     paymentTotal,
+    enrolledCourses,
+    grossSubtotal,
+    discountLabel,
+    discountAmount,
+    totalPayable,
+    scheduleSummary,
+    sessionDates,
+    agreementsAccepted: [...new Set(agreementsAccepted)],
+    submittedAt,
     savingsLabel,
     extraFields,
   };
