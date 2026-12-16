@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.7.9',
-  summary: 'Removed redundant Workspace breadcrumb and page title header for a cleaner workspace layout.'
+  version: '2.8.0',
+  summary: 'Added cross-app duplicate parent detection pills, collapsible Admin/Developer Settings accordion, and mobile field companion quick-action bar.'
 };
