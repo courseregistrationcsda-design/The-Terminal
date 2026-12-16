@@ -5,9 +5,10 @@ export type SubmissionDetailLine = {
 };
 
 export type PaymentScheduleItem = {
+  stageNumber: number;
   label: string;
-  amount: number | string;
-  due?: string;
+  amount: number;
+  due: string;
 };
 
 export type SubmissionExtraField = {
@@ -33,6 +34,7 @@ export type ParsedSubmissionDetails = {
   planLabel: string;
   notes: string;
   quoteLines: SubmissionDetailLine[];
+  paymentPlanTitle: string;
   paymentSchedule: PaymentScheduleItem[];
   paymentTotal: number | string | undefined;
   savingsLabel: string;
@@ -77,6 +79,13 @@ function numberFromAmount(value: unknown): number | undefined {
   return Number.isFinite(numeric) && value.trim() !== '' ? numeric : undefined;
 }
 
+function collectStrings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(collectStrings);
+  if (value && typeof value === 'object') return Object.values(value as Record<string, unknown>).flatMap(collectStrings);
+  return [];
+}
+
 function titleCase(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -97,23 +106,25 @@ function humanize(value: unknown): string {
 function scheduleSource(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   const record = asRecord(value);
-  for (const key of ['lines', 'items', 'installments', 'payments', 'schedule', 'tranches', 'milestones']) {
+  for (const key of ['lines', 'items', 'installments', 'payments', 'schedule', 'tranches', 'milestones', 'stages', 'paymentDates']) {
     if (Array.isArray(record[key])) return record[key] as unknown[];
   }
   return [];
 }
 
 function normalizePaymentSchedule(value: unknown): PaymentScheduleItem[] {
-  return scheduleSource(value).map((entry, index) => {
+  return scheduleSource(value).flatMap((entry, index) => {
     const item = asRecord(entry);
-    const amount = asPrice(firstValue(item.amount, item.price, item.total, item.value, item.paymentAmount, item.installmentAmount, item.milestoneAmount, item.amountDue, item.installment_amount, item.tranche_amount, item.payment_amount, item.amount_due));
-    const due = asText(firstValue(item.due, item.dueDate, item.due_date, item.due_on, item.dueAt, item.payment_due, item.date, item.scheduledDate));
-    return {
+    const amount = numberFromAmount(firstValue(item.amount, item.price, item.total, item.value, item.paymentAmount, item.installmentAmount, item.milestoneAmount, item.amountDue, item.installment_amount, item.tranche_amount, item.payment_amount, item.amount_due));
+    if (amount !== undefined && amount <= 0) return [];
+    const due = asText(firstValue(item.due, item.dueDate, item.due_date, item.due_on, item.dueAt, item.payment_due, item.date, item.scheduledDate, item.subtitle, typeof entry === 'string' ? entry : undefined));
+    return [{
+      stageNumber: Number(firstValue(item.stageNumber, item.stage, item.installmentNumber, item.installment_number)) || index + 1,
       label: asText(firstValue(item.label, item.title, item.name, item.description, item.milestone, item.milestoneName, item.tranche, item.trancheLabel, item.installment, item.installmentLabel, `Payment ${index + 1}`)),
-      amount: amount ?? '',
-      ...(due ? { due } : {}),
-    };
-  }).filter((line) => line.label || line.amount !== '');
+      amount: amount ?? 0,
+      due: due || '—',
+    }];
+  }).filter((line) => line.amount > 0 || line.due !== '—');
 }
 
 const MAPPED_KEYS = new Set([
@@ -123,7 +134,7 @@ const MAPPED_KEYS = new Set([
   'referenceid', 'reference_id', 'reference', 'ref', 'source', 'appsource', 'app_source',
   'submissiontype', 'submission_type', 'type', 'age', 'studentage', 'student_age', 'grade', 'gradelevel', 'grade_level',
   'notes', 'message', 'remarks', 'quote', 'plan', 'program', 'track', 'course', 'term', 'paymentoption', 'payment_option', 'total',
-  'mode', 'deliverymode', 'classmode', 'paymentschedule', 'schedulelines', 'tranches', 'installments', 'amountdue', 'savings',
+  'mode', 'deliverymode', 'classmode', 'paymentschedule', 'paymentdates', 'schedule', 'stages', 'schedulelines', 'tranches', 'installments', 'amountdue', 'savings', 'paymentplan', 'paymentschedulelabel', 'installmentplan',
   'step', 'submitting', 'legacyscope', 'legacy_scope', 'sourceemail', 'source_email', 'policiesagreed', 'policies_agreed',
   'id', 'created_at', 'updated_at', 'timestamp', 'submitted_at', 'raw_payload', 'app_id', 'appid', 'user_agent', 'metadata',
 ]);
@@ -213,22 +224,51 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     quoteLines.push({ id: 'quote-total', label: 'Total', price: total });
   }
 
-  const scheduleCandidates = [payload.paymentSchedule, payload.tranches, payload.scheduleLines, payload.installments, quote.schedule, quote.lines];
-  const paymentSchedule = scheduleCandidates.map(normalizePaymentSchedule).reduce((best, candidate) => {
-    const score = (schedule: PaymentScheduleItem[]) => schedule.length * 100 + schedule.filter((line) => Boolean(line.due)).length * 20;
+  const extractedPaymentPlanTitle = asText(firstValue(
+    payload.paymentPlan, payload.paymentOption, payload.paymentScheduleLabel, payload.installmentPlan,
+    quote.paymentPlan, quote.paymentOption,
+  ));
+  const scheduleCandidates = [payload.paymentSchedule, payload.paymentDates, payload.schedule, payload.stages, payload.installments, quote.schedule, quote.lines, payload.tranches, payload.scheduleLines];
+  const explicitSchedule = scheduleCandidates.map(normalizePaymentSchedule).reduce((best, candidate) => {
+    const score = (schedule: PaymentScheduleItem[]) => schedule.length * 100 + schedule.filter((line) => line.due !== '—').length * 20;
     return score(candidate) > score(best) ? candidate : best;
   }, [] as PaymentScheduleItem[]);
-  const explicitPaymentTotal = asPrice(firstValue(payload.total, quote.total, payload.amountDue));
-  const scheduleSum = paymentSchedule.reduce<number | undefined>((sum, item) => {
-    const amount = numberFromAmount(item.amount);
-    return amount === undefined ? sum : (sum ?? 0) + amount;
-  }, undefined);
-  const paymentTotal = explicitPaymentTotal ?? scheduleSum;
-  const savings = firstValue(payload.savings);
-  const savingsNumber = Number(savings);
-  const savingsLabel = savings && Number.isFinite(savingsNumber)
-    ? `(you saved ₱${savingsNumber.toLocaleString()})`
-    : '';
+  const explicitPaymentTotal = numberFromAmount(firstValue(payload.total, quote.total, payload.amountDue));
+  const scheduleSum = explicitSchedule.reduce((sum, item) => sum + item.amount, 0);
+  const paymentTotal = explicitPaymentTotal ?? (explicitSchedule.length ? scheduleSum : undefined);
+  const allPayloadStrings = collectStrings(payload).join(' ').toLowerCase();
+  const planKeywords = `${extractedPaymentPlanTitle} ${allPayloadStrings}`.toLowerCase();
+  let paymentSchedule = explicitSchedule;
+  if (paymentSchedule.length === 0 && paymentTotal !== undefined && paymentTotal > 0) {
+    const total = paymentTotal;
+    const half = Math.round(total * 0.5);
+    const isThreeStage = /option\s*3|\bthree\b|3\s*(payments?|stages?)|pay\s*in\s*3|50\s*\/\s*30\s*\/\s*20/.test(planKeywords);
+    const isTwoPart = /option\s*2|\btwo\b|2\s*(payments?|stages?)|50\s*\/\s*50/.test(planKeywords);
+    if (isThreeStage) {
+      const down = Math.round(total * 0.5);
+      const mid = Math.round(total * 0.3);
+      paymentSchedule = [
+        { stageNumber: 1, label: '50% down', amount: down, due: "On confirmation (within 3 days of registrar's call)" },
+        { stageNumber: 2, label: '30% mid-term', amount: mid, due: 'Mid-term (Before session 6)' },
+        { stageNumber: 3, label: '20% final', amount: total - down - mid, due: 'Final stage (Before session 8)' },
+      ];
+    } else if (isTwoPart) {
+      paymentSchedule = [
+        { stageNumber: 1, label: '50% first installment', amount: half, due: "On confirmation (within 3 days of registrar's call)" },
+        { stageNumber: 2, label: '50% second installment', amount: total - half, due: 'Mid-term (Before session 6)' },
+      ];
+    } else {
+      paymentSchedule = [{ stageNumber: 1, label: '100% full payment', amount: total, due: "On confirmation (within 3 days of registrar's call)" }];
+    }
+  }
+  const paymentPlanTitle = extractedPaymentPlanTitle || (paymentSchedule.length > 1 ? 'Installment plan' : paymentTotal && paymentTotal > 0 ? 'Full payment' : '');
+  const declaredSavings = numberFromAmount(payload.savings);
+  const discounts = quoteLines.reduce((sum, line) => {
+    const amount = numberFromAmount(line.price);
+    return amount !== undefined && amount < 0 ? sum + Math.abs(amount) : sum;
+  }, 0);
+  const savingsAmount = declaredSavings && declaredSavings > 0 ? declaredSavings : discounts;
+  const savingsLabel = savingsAmount > 0 ? `You save ₱${savingsAmount.toLocaleString()}` : '';
 
   const extraFields = Object.entries(payload)
     .filter(([key, value]) => !MAPPED_KEYS.has(key.toLowerCase()) && ['string', 'number', 'boolean'].includes(typeof value) && String(value).trim() !== '' && String(value).trim() !== '—')
@@ -251,6 +291,7 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     planLabel,
     notes,
     quoteLines,
+    paymentPlanTitle,
     paymentSchedule,
     paymentTotal,
     savingsLabel,
