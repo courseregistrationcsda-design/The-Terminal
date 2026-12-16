@@ -140,7 +140,7 @@ async function readThread(request: Request) {
     const clientEmail = params.get('clientEmail')?.trim();
     if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
     let query = supabase.from('submission_emails')
-      .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at');
+      .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at,is_read');
     if (clientEmail) {
       query = query.or(`submission_id.eq.${submissionId},sender_email.ilike.${clientEmail},recipient_email.ilike.${clientEmail}`);
     } else {
@@ -185,7 +185,7 @@ async function syncEmails(request: Request) {
   let alreadySavedCount = 0;
   let lastError = '';
   const matchedDetails: Array<{ sender: string; subject: string; status: 'saved' | 'already_saved' | 'skipped' }> = [];
-  const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string; messageId: string }> = [];
+  const newInboundReplies: Array<{ id?: string; submissionId: string; senderEmail: string; subject: string; messageId: string }> = [];
   const sampleSenders = new Set<string>();
   try {
     const imapClient = new ImapFlow({
@@ -208,7 +208,7 @@ async function syncEmails(request: Request) {
       await imapClient.mailboxOpen(mailboxPath);
       const total = imapClient.mailbox ? imapClient.mailbox.exists : 0;
       if (total <= 0) return;
-      const limit = deepScan ? 50 : 15;
+      const limit = request.method === 'GET' ? 20 : deepScan ? 50 : 15;
       const start = Math.max(1, total - (limit - 1));
       for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true, uid: true })) {
         if (!msg.envelope || !msg.source) continue;
@@ -269,7 +269,7 @@ async function syncEmails(request: Request) {
       }
 
       const cleanBody = cleanReplyBody(rawSource);
-      const { error: insertError } = await supabase.from('submission_emails').insert({
+      const { data: insertedEmail, error: insertError } = await supabase.from('submission_emails').insert({
         submission_id: submission.id,
         direction: 'inbound',
         sender_email: externalSenderEmail,
@@ -277,8 +277,9 @@ async function syncEmails(request: Request) {
         subject,
         body: cleanBody,
         message_id: uniqueMessageId,
+        is_read: false,
         sent_at: sentAtIso,
-      });
+      }).select('id').single();
       if (insertError) {
         lastError = insertError.message;
         matchedDetails.push({ sender: externalSenderEmail, subject, status: 'skipped' });
@@ -286,7 +287,7 @@ async function syncEmails(request: Request) {
       }
       syncedCount += 1;
       matchedDetails.push({ sender: externalSenderEmail, subject, status: 'saved' });
-      newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject, messageId: uniqueMessageId });
+      newInboundReplies.push({ id: insertedEmail?.id ? String(insertedEmail.id) : undefined, submissionId: String(submission.id), senderEmail: externalSenderEmail, subject, messageId: uniqueMessageId });
     }
 
     return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, alreadySavedCount, matchedDetails, lastError, sampleSenders: [...sampleSenders].slice(0, 5), newInboundReplies });
@@ -302,6 +303,10 @@ async function syncEmails(request: Request) {
 }
 
 export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && !new URL(request.url).searchParams.has('submissionId') && request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
   const syncResponse = await syncEmails(request);
   const syncResult = await syncResponse.json();
   const submissionId = new URL(request.url).searchParams.get('submissionId');
