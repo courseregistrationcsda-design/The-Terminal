@@ -34,7 +34,7 @@ export function getPaymentFollowUps(milestones: PaymentMilestone[], createdAt?: 
   });
 }
 
-export async function playPaymentFollowUpChime(): Promise<boolean> {
+export async function playNotificationChime(): Promise<boolean> {
   try {
     const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioContextCtor) return false;
@@ -56,26 +56,33 @@ export async function playPaymentFollowUpChime(): Promise<boolean> {
   } catch { return false; }
 }
 
-export function armPaymentFollowUpChime(): () => void {
-  let disposed = false;
-  let armed = false;
-  const disarm = () => {
-    if (!armed) return;
-    armed = false;
+let pendingChimes = 0;
+let gestureArmed = false;
+function armForGesture(): void {
+  if (gestureArmed || typeof window === 'undefined') return;
+  gestureArmed = true;
+  const onGesture = () => {
+    gestureArmed = false;
     window.removeEventListener('pointerdown', onGesture);
     window.removeEventListener('keydown', onGesture);
+    const queued = pendingChimes;
+    pendingChimes = 0;
+    for (let i = 0; i < queued; i++) window.setTimeout(() => { void playNotificationChime(); }, i * 500);
   };
-  const onGesture = () => {
-    disarm();
-    void playPaymentFollowUpChime();
-  };
-  const arm = () => {
-    if (disposed || armed) return;
-    armed = true;
-    window.addEventListener('pointerdown', onGesture, { once: true });
-    window.addEventListener('keydown', onGesture, { once: true });
-  };
-  arm();
-  const timer = window.setInterval(() => { disarm(); arm(); }, 30 * 60 * 1000);
-  return () => { disposed = true; disarm(); window.clearInterval(timer); };
+  window.addEventListener('pointerdown', onGesture, { once: true });
+  window.addEventListener('keydown', onGesture, { once: true });
+}
+
+export function queueNotificationChime(): void {
+  pendingChimes += 1;
+  armForGesture();
+}
+
+export function armPaymentReminderChime(): () => void {
+  let disposed = false;
+  const interval = window.setInterval(() => {
+    if (disposed) return;
+    queueNotificationChime();
+  }, 30 * 60 * 1000);
+  return () => { disposed = true; window.clearInterval(interval); };
 }
