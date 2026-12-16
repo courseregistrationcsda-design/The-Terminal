@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.7.2',
-  summary: 'Added subtle collapse/expand chevron cue to the top-left Terminal sidebar toggle.'
+  version: '2.7.3',
+  summary: 'Added 15-minute registrar vault unlock window with per-student audit logging and manual Lock Vault button.'
 };
