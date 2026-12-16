@@ -29,8 +29,7 @@ export async function POST(request: NextRequest) {
   const to = typeof payload.to === 'string' ? payload.to.trim() : '';
   let subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
   const body = typeof payload.body === 'string' ? payload.body.trim() : '';
-  const requestedReplyTo = typeof payload.replyTo === 'string' ? payload.replyTo.trim() : '';
-  const replyTo = EMAIL_PATTERN.test(requestedReplyTo) ? requestedReplyTo : '';
+  const replyTo = 'courseregistration.csda@gmail.com';
   const appName = typeof payload.appName === 'string' ? payload.appName.trim() : '';
   const inReplyTo = typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
   const submissionId = typeof payload.submissionId === 'string' ? payload.submissionId.trim() : '';
@@ -57,14 +56,14 @@ export async function POST(request: NextRequest) {
   if (!subject || !body) {
     return NextResponse.json({ ok: false, error: 'Subject and message body are required.' }, { status: 400 });
   }
-  if (submissionId && !/\[Ref\s+[^\]]+\]/i.test(subject)) {
+  if (submissionId && !/\bRef\s+[^)\]]+\)?/i.test(subject)) {
     const { data: submission } = await supabase.from('submissions').select('reference_id,raw_payload').eq('id', submissionId).maybeSingle();
     let raw: Record<string, unknown> = {};
     if (typeof submission?.raw_payload === 'string') {
       try { raw = JSON.parse(submission.raw_payload) as Record<string, unknown>; } catch { raw = {}; }
     } else if (submission?.raw_payload && typeof submission.raw_payload === 'object') raw = submission.raw_payload as Record<string, unknown>;
     const reference = submission?.reference_id || raw.referenceId || raw.reference_id || raw.reference || raw.ref;
-    if (typeof reference === 'string' && reference.trim()) subject = `${subject} [Ref ${reference.trim()}]`;
+    if (typeof reference === 'string' && reference.trim()) subject = `${subject} (Ref ${reference.trim()})`;
   }
 
   const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER;
@@ -79,9 +78,7 @@ export async function POST(request: NextRequest) {
         secure: smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
       });
-      const replyHeaders = replyTo && replyTo.toLowerCase() !== smtpUser.toLowerCase()
-        ? { replyTo, sender: smtpUser }
-        : {};
+      const replyHeaders = { replyTo };
       const threadingHeaders = inReplyTo ? { inReplyTo, references: inReplyTo } : {};
       const info = await transporter.sendMail({
         from: `\"CSDA Registrar\" <${smtpUser}>`,
