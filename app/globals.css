@@ -250,3 +250,219 @@
   font-size: 11px;
   padding: 0 12px;
 }
+
+.install-gate-checking {
+  min-height: 100vh;
+  background: #F3F4F6;
+}
+
+.install-gate-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px 88px;
+  background: #F3F4F6;
+}
+
+.install-gate-card {
+  width: min(100%, 460px);
+  padding: 32px;
+  border-radius: 20px;
+  border: 1px solid #e5e5ea;
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(17, 24, 39, 0.08);
+  text-align: center;
+}
+
+.install-gate-icon {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 22px;
+  border-radius: 14px;
+  background: #18181B;
+  color: #fff;
+  font: 700 32px/1 Georgia, 'Times New Roman', serif;
+}
+
+.install-gate-overline {
+  margin: 0;
+  color: #71717a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.install-gate-card h1 {
+  margin: 10px 0 0;
+  color: #18181B;
+  font-size: clamp(26px, 6vw, 32px);
+  letter-spacing: -0.04em;
+}
+
+.install-gate-subtitle {
+  margin: 12px 0 0;
+  color: #71717a;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.install-gate-install-button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 22px;
+  border: 0;
+  border-radius: 12px;
+  background: #2563EB;
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.install-gate-instructions {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  text-align: left;
+}
+
+.install-gate-instructions section {
+  padding: 14px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #fafafa;
+}
+
+.install-gate-instructions h2 {
+  margin: 0;
+  font-size: 13px;
+  color: #18181B;
+}
+
+.install-gate-instructions p {
+  margin: 6px 0 0;
+  color: #52525b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mobile-landscape-guard {
+  display: none;
+}
+
+@media screen and (max-width: 767px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  .install-gate-card {
+    padding: 26px 20px;
+  }
+
+  .mobile-app-sidebar {
+    position: fixed !important;
+    inset: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 12px 12px 10px !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid #e5e5ea;
+    background: #fbfbfc;
+  }
+
+  .mobile-app-brand {
+    min-height: 44px;
+    padding-right: 82px !important;
+  }
+
+  .mobile-workspace-label,
+  .mobile-live-card,
+  .mobile-account {
+    display: none !important;
+  }
+
+  .mobile-app-nav {
+    display: flex !important;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 8px 1px 3px;
+    scrollbar-width: none;
+  }
+
+  .mobile-app-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-app-nav > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0 !important;
+  }
+
+  .mobile-app-nav > button {
+    width: auto !important;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 9px 12px !important;
+    font-size: 12px;
+  }
+
+  .mobile-logout-button {
+    position: absolute !important;
+    top: 14px;
+    right: 12px;
+    margin: 0 !important;
+    padding: 7px 10px !important;
+  }
+
+  .mobile-app-main {
+    margin-left: 0 !important;
+    padding: 122px 14px 20px !important;
+  }
+
+  .mobile-report-drawer {
+    padding: 0 !important;
+  }
+
+  .mobile-report-drawer > div:last-child {
+    padding: 16px !important;
+  }
+
+  .mobile-report-drawer .tactile-pill {
+    min-height: 44px;
+    padding: 10px 14px !important;
+  }
+
+  .mobile-landscape-guard {
+    position: fixed;
+    z-index: 1000;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #F3F4F6;
+    color: #18181B;
+    text-align: center;
+  }
+
+  .mobile-landscape-guard h2 {
+    margin: 14px 0 0;
+    font-size: 22px;
+  }
+
+  .mobile-landscape-guard p {
+    margin: 8px auto 0;
+    max-width: 320px;
+    color: #52525b;
+    line-height: 1.5;
+  }
+}
+
+@media screen and (max-width: 767px) and (orientation: landscape) and (max-height: 500px) {
+  .mobile-landscape-guard {
+    display: flex !important;
+  }
+}
