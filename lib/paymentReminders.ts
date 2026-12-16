@@ -34,55 +34,83 @@ export function getPaymentFollowUps(milestones: PaymentMilestone[], createdAt?: 
   });
 }
 
-export async function playNotificationChime(): Promise<boolean> {
+export type TerminalChimeReason = 'new-submission' | 'email-reply' | 'payment-reminder';
+let lastChimeAt = 0;
+let gestureListenerArmed = false;
+let pendingChime = false;
+let activeAudioContext: AudioContext | null = null;
+
+function playChimeNow(): void {
   try {
-    const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextCtor) return false;
-    const context = new AudioContextCtor();
-    await context.resume();
+    const AudioContextCtor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return;
+    const context = activeAudioContext || new AudioContextCtor();
+    activeAudioContext = context;
+    if (context.state === 'suspended') {
+      pendingChime = true;
+      armGestureUnlock();
+      return;
+    }
+    const start = context.currentTime;
     [587.33, 880].forEach((frequency, index) => {
-      const start = context.currentTime + index * 0.2;
+      const onset = start + index * 0.17;
       const oscillator = context.createOscillator();
       const gain = context.createGain();
-      oscillator.type = 'sine'; oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(0.22, start + 0.025);
-      gain.gain.setTargetAtTime(0.0001, start + 0.06, 0.13);
-      oscillator.connect(gain); gain.connect(context.destination);
-      oscillator.start(start); oscillator.stop(start + 0.46);
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, onset);
+      gain.gain.linearRampToValueAtTime(0.24, onset + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, onset + 0.45);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(onset);
+      oscillator.stop(onset + 0.46);
     });
-    window.setTimeout(() => { void context.close().catch(() => undefined); }, 1100);
-    return true;
-  } catch { return false; }
+  } catch { /* Audio is an optional enhancement; never interrupt the workflow. */ }
 }
 
-let pendingChimes = 0;
-let gestureArmed = false;
-function armForGesture(): void {
-  if (gestureArmed || typeof window === 'undefined') return;
-  gestureArmed = true;
-  const onGesture = () => {
-    gestureArmed = false;
-    window.removeEventListener('pointerdown', onGesture);
-    window.removeEventListener('keydown', onGesture);
-    const queued = pendingChimes;
-    pendingChimes = 0;
-    for (let i = 0; i < queued; i++) window.setTimeout(() => { void playNotificationChime(); }, i * 500);
+function armGestureUnlock(): void {
+  if (gestureListenerArmed || typeof window === 'undefined') return;
+  gestureListenerArmed = true;
+  const unlock = () => {
+    gestureListenerArmed = false;
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+    const context = activeAudioContext;
+    if (context?.state === 'suspended') void context.resume().then(() => {
+      if (pendingChime) { pendingChime = false; playChimeNow(); }
+    }).catch(() => undefined);
   };
-  window.addEventListener('pointerdown', onGesture, { once: true });
-  window.addEventListener('keydown', onGesture, { once: true });
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
 }
 
-export function queueNotificationChime(): void {
-  pendingChimes += 1;
-  armForGesture();
+export function triggerTerminalChime(_reason: TerminalChimeReason = 'new-submission'): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - lastChimeAt < 1500) return;
+  lastChimeAt = now;
+  try {
+    const Ctor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctor && (!activeAudioContext || activeAudioContext.state === 'closed')) activeAudioContext = new Ctor();
+    if (activeAudioContext?.state === 'suspended') {
+      pendingChime = true;
+      armGestureUnlock();
+      return;
+    }
+    playChimeNow();
+  } catch { pendingChime = true; armGestureUnlock(); }
 }
+
+export async function playNotificationChime(): Promise<boolean> {
+  triggerTerminalChime('payment-reminder');
+  return true;
+}
+
+export function queueNotificationChime(): void { triggerTerminalChime('payment-reminder'); }
 
 export function armPaymentReminderChime(): () => void {
   let disposed = false;
-  const interval = window.setInterval(() => {
-    if (disposed) return;
-    queueNotificationChime();
-  }, 30 * 60 * 1000);
+  const interval = window.setInterval(() => { if (!disposed) triggerTerminalChime('payment-reminder'); }, 30 * 60 * 1000);
   return () => { disposed = true; window.clearInterval(interval); };
 }

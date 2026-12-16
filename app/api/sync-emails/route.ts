@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
   const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
   if (!smtpUser || !smtpPass) {
-    return NextResponse.json({ ok: true, syncedCount: 0, skipped: 'No IMAP credentials configured' });
+    return NextResponse.json({ ok: true, syncedCount: 0, newInboundReplies: [], skipped: 'No IMAP credentials configured' });
   }
 
   let payload: Record<string, unknown> = {};
@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
     logger: false,
   });
   let syncedCount = 0;
-  const newInboundIds: string[] = [];
+  const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
   try {
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
@@ -197,7 +197,7 @@ export async function POST(request: NextRequest) {
         }
         if (data?.length) {
           syncedCount += data.length;
-          newInboundIds.push(...data.map((row: { id: string }) => row.id));
+          newInboundReplies.push({ submissionId: String(submission.id), senderEmail: fromEmail, subject });
         }
       }
     } finally {
@@ -210,5 +210,5 @@ export async function POST(request: NextRequest) {
     try { await client.logout(); } catch { /* connection may already be closed */ }
   }
 
-  return NextResponse.json({ ok: true, syncedCount, newInboundIds });
+  return NextResponse.json({ ok: true, syncedCount, newInboundReplies });
 }
