@@ -62,6 +62,34 @@ export async function POST(req: NextRequest) {
   const { data, error } = await supabase.from('submissions').insert(submission).select('id').single();
   if (error) return jsonWithCors({ error: error.message }, 400);
 
+  const normalizedClientEmail = String(payload.email || payload.contact_email || payload.client_email || payload.parentEmail || '').trim().toLowerCase();
+  const referenceId = String(payload.reference_id || payload.referenceId || data.id);
+  const initialEmail = payload.initial_email;
+  if (initialEmail && typeof initialEmail === 'object' && !Array.isArray(initialEmail)
+    && (initialEmail.subject != null || initialEmail.body != null)) {
+    try {
+      const messageId = String(initialEmail.message_id || `<init-${referenceId}-${Date.now()}@csda.local>`);
+      const { data: existingEmail, error: lookupError } = await supabase.from('submission_emails')
+        .select('id').eq('submission_id', data.id).eq('message_id', messageId).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!existingEmail) {
+        const { error: seedError } = await supabase.from('submission_emails').insert({
+          submission_id: data.id,
+          direction: 'outbound',
+          sender_email: String(initialEmail.sender_email || initialEmail.from || 'courseregistration.csda@gmail.com'),
+          recipient_email: String(initialEmail.recipient_email || initialEmail.to || normalizedClientEmail),
+          subject: String(initialEmail.subject || `CSDA Enrollment Confirmation — ${referenceId}`),
+          body: String(initialEmail.body || initialEmail.html || initialEmail.text || ''),
+          message_id: messageId,
+          sent_at: String(initialEmail.sent_at || new Date().toISOString()),
+        });
+        if (seedError) throw seedError;
+      }
+    } catch (seedErr) {
+      console.error('[catch] initial_email seed warning:', seedErr);
+    }
+  }
+
   // Keep the existing auto-reply and Gmail backup behavior after the insert.
   const host = process.env.SMTP_HOST;
   const replyTo = 'courseregistration.csda@gmail.com';

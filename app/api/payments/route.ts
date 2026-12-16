@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +55,7 @@ function safePathSegment(value: string): string {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return errorResponse('submissionId is required', 400);
 
@@ -75,6 +77,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let fields: Record<string, unknown>;
   let receipt: File | undefined;
   try {
@@ -249,14 +252,17 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ payment: insertedRow, scheduleVersions, latestSchedule: scheduleVersions.at(-1) ?? null }, { status: 201 });
 }
 
-export async function PATCH() {
+export async function PATCH(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }
 
-export async function PUT() {
+export async function PUT(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }

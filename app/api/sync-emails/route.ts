@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { ImapFlow } from 'imapflow';
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -303,10 +304,7 @@ async function syncEmails(request: Request) {
 }
 
 export async function GET(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && !new URL(request.url).searchParams.has('submissionId') && request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
+  if (!isAuthorizedRegistrarRequest(request, { allowCron: true })) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const syncResponse = await syncEmails(request);
   const syncResult = await syncResponse.json();
   const submissionId = new URL(request.url).searchParams.get('submissionId');
@@ -318,5 +316,6 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isAuthorizedRegistrarRequest(request, { allowCron: true })) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return syncEmails(request);
 }

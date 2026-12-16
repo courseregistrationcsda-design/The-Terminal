@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,7 @@ function safeSegment(value: string) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return responseError('submissionId is required', 400);
   const { data, error } = await supabase.from('submission_vault_audits')
@@ -28,6 +30,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   if (!request.headers.get('content-type')?.toLowerCase().includes('multipart/form-data')) {
     return responseError('multipart/form-data is required.', 400);
   }
@@ -84,6 +87,11 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ audit: insertedRow }, { status: 201 });
 }
 
-export async function PATCH() { return responseError(IMMUTABLE_ERROR, 405); }
-export async function PUT() { return responseError(IMMUTABLE_ERROR, 405); }
-export async function DELETE() { return responseError(IMMUTABLE_ERROR, 405); }
+export async function PATCH(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); return responseError(IMMUTABLE_ERROR, 405); }
+export async function PUT(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  return responseError(IMMUTABLE_ERROR, 405);
+}
+export async function DELETE(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); return responseError(IMMUTABLE_ERROR, 405); }

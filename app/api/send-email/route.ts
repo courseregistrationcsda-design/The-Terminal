@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FOOTER = 'Cordillera School of Digital Arts, Inc. · Baguio City, Philippines';
@@ -26,6 +27,7 @@ function emailHtml(body: string): string {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let payload: Record<string, unknown>;
   try {
     const parsed: unknown = await request.json();
