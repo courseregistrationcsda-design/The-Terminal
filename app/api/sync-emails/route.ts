@@ -91,8 +91,10 @@ function cleanReplyBody(source: Buffer | Uint8Array | string): string {
 }
 
 function referenceTokens(subject: string): string[] {
-  return [...subject.matchAll(/(CSDA-[A-Z0-9-]+|REF-[A-Z0-9-]+)|\b([A-Z0-9]{8})\b/gi)]
-    .map((match) => (match[1] || match[2] || '').toUpperCase()).filter(Boolean);
+  const values = [...subject.matchAll(/\b(?:REF(?:ERENCE)?\s*)?[[(]?([A-Z0-9]+(?:-[A-Z0-9]+)*)[)\]]?/gi)]
+    .map((match) => match[1].toUpperCase())
+    .filter((token) => token.length >= 6 && (/[0-9]/.test(token) || token.includes('-')));
+  return [...new Set(values)];
 }
 
 function collectExternalSenders(envelope: any, rawSource: string): string[] {
@@ -168,7 +170,7 @@ async function syncEmails(request: Request) {
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
   const imapUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const imapPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  if (!imapUser || !imapPass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, sampleSenders: [], newInboundReplies: [] });
+  if (!imapUser || !imapPass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, alreadySavedCount: 0, newInboundReplies: [] });
   const imapHost = (process.env.IMAP_HOST || process.env.SMTP_HOST || 'imap.gmail.com')
     .replace(/^https?:\/\//i, '')
     .replace(/^smtp\./i, 'imap.')
@@ -205,7 +207,7 @@ async function syncEmails(request: Request) {
       await imapClient.mailboxOpen(mailboxPath);
       const total = imapClient.mailbox ? imapClient.mailbox.exists : 0;
       if (total <= 0) return;
-      const start = Math.max(1, total - 49);
+      const start = Math.max(1, total - 59);
       for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true, uid: true })) {
         if (!msg.envelope || !msg.source) continue;
         const uidKey = `${mailboxPath}:${msg.uid}`;
@@ -225,17 +227,9 @@ async function syncEmails(request: Request) {
     const supabase = createServerSupabase();
 
     const { data: submissions, error: submissionsError } = await supabase.from('submissions')
-      .select('id, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(300);
+      .select('id, app_source, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(500);
     if (submissionsError) throw new Error(submissionsError.message);
-    const candidateSubmissions = (submissions || []).filter((submission: Record<string, any>) => {
-      if (requestedSubmissionId && String(submission.id) !== requestedSubmissionId) return false;
-      if (requestedClientEmail && !requestedSubmissionId) {
-        const clientEmail = typeof submission.client_email === 'string' ? submission.client_email.toLowerCase() : '';
-        const rawPayload = JSON.stringify(submission.raw_payload || {}).toLowerCase();
-        return clientEmail === requestedClientEmail || rawPayload.includes(requestedClientEmail);
-      }
-      return true;
-    });
+    const candidateSubmissions = submissions || [];
 
     for (const msg of messages) {
       const rawSource = asRawString(msg.source);
@@ -245,12 +239,10 @@ async function syncEmails(request: Request) {
       }
       if (!externalSenders.length) continue;
       const subject = String(msg.envelope.subject || '(no subject)');
-      const rawLower = rawSource.toLowerCase();
       const requestedSubmission = requestedSubmissionId
         ? candidateSubmissions.find((submission) => String(submission.id) === requestedSubmissionId)
         : undefined;
-      let matched = requestedSubmission && requestedClientEmail
-        && (externalSenders.includes(requestedClientEmail) || rawLower.includes(requestedClientEmail))
+      let matched = requestedSubmission && requestedClientEmail && externalSenders.includes(requestedClientEmail)
         ? { submission: requestedSubmission, senderEmail: requestedClientEmail }
         : findSubmission(candidateSubmissions, subject, externalSenders);
       if (!matched) continue;
