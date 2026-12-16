@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.5.0',
-  summary: 'Restored production registrar login security, protected internal APIs & enabled initial enrollment email thread seeding.',
+  version: '2.5.1',
+  summary: 'Cleaned up Enrollment Report header logo framing and removed bottom footer notice.',
 };
