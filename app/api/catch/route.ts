@@ -64,6 +64,7 @@ export async function POST(req: NextRequest) {
 
   // Keep the existing auto-reply and Gmail backup behavior after the insert.
   const host = process.env.SMTP_HOST;
+  const replyTo = 'courseregistration.csda@gmail.com';
   if (host) {
     const transporter = nodemailer.createTransport({
       host,
@@ -74,11 +75,11 @@ export async function POST(req: NextRequest) {
     const from = process.env.MAIL_FROM || process.env.SMTP_USER;
     const email = payload.email || payload.contact_email || payload.client_email || payload.parentEmail;
     if (from && email && process.env.AUTO_REPLY_SUBJECT && process.env.AUTO_REPLY_TEXT) {
-      await transporter.sendMail({ from, to: email, subject: process.env.AUTO_REPLY_SUBJECT, text: process.env.AUTO_REPLY_TEXT });
+      await transporter.sendMail({ from, to: email, subject: process.env.AUTO_REPLY_SUBJECT.replace(/^(?:\s*\[Ref\s+[^\]]+\]\s*)+/i, ''), text: process.env.AUTO_REPLY_TEXT, replyTo });
     }
     const { data: settings } = await supabase.from('terminal_settings').select('forward_copy_to_gmail').limit(1).maybeSingle();
     if (settings?.forward_copy_to_gmail && process.env.FORWARD_TO_GMAIL && from) {
-      await transporter.sendMail({ from, to: process.env.FORWARD_TO_GMAIL, subject: `New submission · ${submission.app_id}`, text: JSON.stringify(payload, null, 2) });
+      await transporter.sendMail({ from, to: process.env.FORWARD_TO_GMAIL, subject: `New submission · ${submission.app_id}`, text: JSON.stringify(payload, null, 2), replyTo });
     }
   }
 

@@ -49,6 +49,13 @@ export async function POST(request: NextRequest) {
   };
 
   if (!inReplyTo) subject = subject.replace(/^Re:\s*/i, '');
+  subject = subject.replace(/^(?:\s*\[Ref\s+[^\]]+\]\s*)+/i, '');
+  const existingReference = subject.match(/(?:\(Ref\s+[^)]+\)|\[Ref\s+[^\]]+\])\s*$/i)?.[0];
+  if (existingReference) {
+    const referenceValue = existingReference.match(/[A-Z0-9][A-Z0-9-]*\s*\)?\s*$/i)?.[0]?.replace(/[)\s]+$/, '');
+    subject = subject.replace(/\s*(?:\(Ref\s+[^)]+\)|\[Ref\s+[^\]]+\])\s*$/ig, '');
+    if (referenceValue) subject = `${subject} (Ref ${referenceValue})`;
+  }
 
   if (!EMAIL_PATTERN.test(to)) {
     return NextResponse.json({ ok: false, error: 'A valid recipient email address is required.' }, { status: 400 });
