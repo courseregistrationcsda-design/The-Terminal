@@ -7,5 +7,11 @@
       "source": "/api/submit-to-terminal",
       "destination": "/api/submit-to-terminal.js"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/sync-emails",
+      "schedule": "0 0 * * *"
+    }
   ]
 }

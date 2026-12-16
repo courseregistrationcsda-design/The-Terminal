@@ -1,8 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
+import { supabase } from '@/lib/supabase';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DEFAULT_REPLY_TO = 'horizonenrollments.csda@gmail.com';
+const FOOTER = 'Cordillera School of Digital Arts, Inc. · Baguio City, Philippines';
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>\"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' })[character] || character);
+}
+
+function normalizeMessageId(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const id = value.trim().replace(/^<|>$/g, '');
+  return id ? `<${id}>` : '';
+}
+
+function collectMessageIds(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : typeof value === 'string' ? value.match(/<[^>]+>|[^\s]+/g) || [] : [];
+  return values.map(normalizeMessageId).filter(Boolean);
+}
+
+function emailHtml(body: string): string {
+  const paragraphs = body.split(/\n\s*\n/).map((paragraph) => `<p style=\"margin:0 0 16px;\">${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`).join('');
+  return `<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.6; color: #18181B;\">${paragraphs}<p style=\"margin:24px 0 0; color:#52525B;\">${FOOTER}</p></div>`;
+}
 
 export async function POST(request: NextRequest) {
   let payload: Record<string, unknown>;
@@ -17,12 +38,81 @@ export async function POST(request: NextRequest) {
   }
 
   const to = typeof payload.to === 'string' ? payload.to.trim() : '';
-  const subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
+  let subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
   const body = typeof payload.body === 'string' ? payload.body.trim() : '';
-  const requestedReplyTo = typeof payload.replyTo === 'string' ? payload.replyTo.trim() : '';
-  const replyTo = EMAIL_PATTERN.test(requestedReplyTo) ? requestedReplyTo : DEFAULT_REPLY_TO;
+  const replyTo = 'courseregistration.csda@gmail.com';
   const appName = typeof payload.appName === 'string' ? payload.appName.trim() : '';
+  const requestedInReplyTo = typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
+  const rootSubject = typeof payload.rootSubject === 'string' ? payload.rootSubject.trim() : '';
+  const inReplyTo = requestedInReplyTo ? normalizeMessageId(requestedInReplyTo) : '';
+  const submissionId = typeof payload.submissionId === 'string' ? payload.submissionId.trim() : '';
+  let targetInReplyTo = inReplyTo;
+  if (rootSubject) subject = `Re: ${rootSubject.replace(/^(?:(?:re|fwd):\s*)+/i, '').trim()}`;
+  let targetReferences = '';
+  const suppliedReferences = collectMessageIds(payload.referencesChain);
+  if (!targetInReplyTo && submissionId) {
+    const { data: latest } = await supabase.from('submission_emails').select('message_id,sender_email,recipient_email').eq('submission_id', submissionId).order('sent_at', { ascending: false }).limit(1).maybeSingle();
+    if (latest?.message_id) targetInReplyTo = normalizeMessageId(latest.message_id);
+  }
+  const storeOutbound = async (senderEmail: string, messageId: string | null) => {
+    if (!submissionId) return null;
+    const { error } = await supabase.from('submission_emails').insert({
+      submission_id: submissionId,
+      direction: 'outbound',
+      sender_email: senderEmail,
+      recipient_email: to,
+      subject,
+      body,
+      message_id: messageId,
+      sent_at: new Date().toISOString(),
+    });
+    return error;
+  };
 
+  if (!rootSubject) {
+    if (!targetInReplyTo) subject = subject.replace(/^Re:\s*/i, '');
+    subject = subject.replace(/^(?:\s*\[Ref\s+[^\]]+\]\s*)+/i, '');
+    const existingReference = subject.match(/(?:\(Ref\s+[^)]+\)|\[Ref\s+[^\]]+\])\s*$/i)?.[0];
+    if (existingReference) {
+      const referenceValue = existingReference.match(/[A-Z0-9][A-Z0-9-]*\s*\)?\s*$/i)?.[0]?.replace(/[)\s]+$/, '');
+      subject = subject.replace(/\s*(?:\(Ref\s+[^)]+\)|\[Ref\s+[^\]]+\])\s*$/ig, '');
+      if (referenceValue) subject = `${subject} (Ref ${referenceValue})`;
+    }
+    if (submissionId && !/\bRef\s+[^)\]]+\)?/i.test(subject)) {
+      const { data: submission } = await supabase.from('submissions').select('reference_id,raw_payload').eq('id', submissionId).maybeSingle();
+      let raw: Record<string, unknown> = {};
+      if (typeof submission?.raw_payload === 'string') {
+        try { raw = JSON.parse(submission.raw_payload) as Record<string, unknown>; } catch { raw = {}; }
+      } else if (submission?.raw_payload && typeof submission.raw_payload === 'object') raw = submission.raw_payload as Record<string, unknown>;
+      const reference = submission?.reference_id || raw.referenceId || raw.reference_id || raw.reference || raw.ref;
+      if (typeof reference === 'string' && reference.trim()) subject = `${subject} (Ref ${reference.trim()})`;
+    }
+  }
+
+  if (targetInReplyTo) {
+    if (!submissionId) return NextResponse.json({ ok: false, error: 'A submission is required to validate email threading.' }, { status: 400 });
+    const rawTarget = targetInReplyTo.replace(/^<|>$/g, '');
+    let { data: priorMessage } = await supabase.from('submission_emails')
+      .select('id,submission_id,sender_email,recipient_email,message_id')
+      .eq('submission_id', submissionId)
+      .eq('message_id', requestedInReplyTo)
+      .maybeSingle();
+    if (!priorMessage && rawTarget !== requestedInReplyTo) {
+      const result = await supabase.from('submission_emails')
+        .select('id,submission_id,sender_email,recipient_email,message_id')
+        .eq('submission_id', submissionId)
+        .eq('message_id', rawTarget)
+        .maybeSingle();
+      priorMessage = result.data;
+    }
+    const recipientMatches = [priorMessage?.sender_email, priorMessage?.recipient_email]
+      .some((address) => typeof address === 'string' && address.trim().toLowerCase() === to.toLowerCase());
+    if (!priorMessage || !recipientMatches) {
+      return NextResponse.json({ ok: false, error: 'The reply target does not belong to this recipient thread.' }, { status: 400 });
+    }
+    const chain = [...suppliedReferences, targetInReplyTo].filter((id, index, list) => list.indexOf(id) === index);
+    targetReferences = chain.join(' ');
+  }
   if (!EMAIL_PATTERN.test(to)) {
     return NextResponse.json({ ok: false, error: 'A valid recipient email address is required.' }, { status: 400 });
   }
@@ -42,15 +132,27 @@ export async function POST(request: NextRequest) {
         secure: smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
       });
-      await transporter.sendMail({
-        from: `Cordillera School of Digital Arts <${smtpUser}>`,
+      const replyHeaders = { replyTo };
+      const threadingHeaders = targetInReplyTo ? { inReplyTo: targetInReplyTo, references: targetReferences } : {};
+      const info = await transporter.sendMail({
+        from: `\"CSDA Registrar\" <${smtpUser}>`,
         to,
         subject,
         text: body,
-        replyTo,
-        ...(appName ? { headers: { 'X-CSDA-App': appName } } : {}),
+        html: emailHtml(body),
+        ...replyHeaders,
+        ...threadingHeaders,
+        headers: {
+          ...(appName ? { 'X-CSDA-App': appName } : {}),
+          ...(targetInReplyTo ? { 'In-Reply-To': targetInReplyTo, References: targetReferences } : {}),
+        },
       });
-      return NextResponse.json({ ok: true });
+      const storageError = await storeOutbound(smtpUser, info?.messageId || null);
+      if (storageError) {
+        console.error('Sent registrar email but failed to save its thread row:', storageError);
+        return NextResponse.json({ ok: false, error: 'Email was sent, but its conversation record could not be saved.' }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true, messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
     } catch (error) {
       console.error('Registrar SMTP delivery failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to send email through the configured SMTP account.' }, { status: 502 });
@@ -71,13 +173,22 @@ export async function POST(request: NextRequest) {
           subject,
           text: body,
           reply_to: replyTo,
+          ...(targetInReplyTo ? { headers: { 'In-Reply-To': targetInReplyTo, References: targetReferences } } : {}),
         }),
       });
       if (!response.ok) {
         console.error('Registrar Resend delivery failed:', await response.text());
         return NextResponse.json({ ok: false, error: 'Unable to send email through the configured sender.' }, { status: 502 });
       }
-      return NextResponse.json({ ok: true });
+      const resendResult = await response.json().catch(() => ({}));
+      const sender = process.env.RESEND_FROM_EMAIL || 'CSDA Registrar <onboarding@resend.dev>';
+      const senderEmail = sender.match(/<([^>]+)>/)?.[1] || sender;
+      const storageError = await storeOutbound(senderEmail, typeof resendResult.id === 'string' ? resendResult.id : null);
+      if (storageError) {
+        console.error('Sent registrar email but failed to save its thread row:', storageError);
+        return NextResponse.json({ ok: false, error: 'Email was sent, but its conversation record could not be saved.' }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true, messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
     } catch (error) {
       console.error('Registrar Resend request failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to reach the configured email sender.' }, { status: 502 });
