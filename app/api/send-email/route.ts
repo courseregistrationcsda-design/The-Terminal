@@ -57,6 +57,20 @@ export async function POST(request: NextRequest) {
     if (referenceValue) subject = `${subject} (Ref ${referenceValue})`;
   }
 
+  if (inReplyTo) {
+    if (!submissionId) return NextResponse.json({ ok: false, error: 'A submission is required to validate email threading.' }, { status: 400 });
+    const { data: priorMessage } = await supabase.from('submission_emails')
+      .select('id,submission_id,sender_email,recipient_email,message_id')
+      .eq('submission_id', submissionId)
+      .eq('message_id', inReplyTo)
+      .maybeSingle();
+    const recipientMatches = [priorMessage?.sender_email, priorMessage?.recipient_email]
+      .some((address) => typeof address === 'string' && address.trim().toLowerCase() === to.toLowerCase());
+    if (!priorMessage || !recipientMatches) {
+      return NextResponse.json({ ok: false, error: 'The reply target does not belong to this recipient thread.' }, { status: 400 });
+    }
+  }
+
   if (!EMAIL_PATTERN.test(to)) {
     return NextResponse.json({ ok: false, error: 'A valid recipient email address is required.' }, { status: 400 });
   }
@@ -102,7 +116,7 @@ export async function POST(request: NextRequest) {
         console.error('Sent registrar email but failed to save its thread row:', storageError);
         return NextResponse.json({ ok: false, error: 'Email was sent, but its conversation record could not be saved.' }, { status: 500 });
       }
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, messageId: info?.messageId || null });
     } catch (error) {
       console.error('Registrar SMTP delivery failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to send email through the configured SMTP account.' }, { status: 502 });
@@ -137,7 +151,7 @@ export async function POST(request: NextRequest) {
         console.error('Sent registrar email but failed to save its thread row:', storageError);
         return NextResponse.json({ ok: false, error: 'Email was sent, but its conversation record could not be saved.' }, { status: 500 });
       }
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, messageId: typeof resendResult.id === 'string' ? resendResult.id : null });
     } catch (error) {
       console.error('Registrar Resend request failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to reach the configured email sender.' }, { status: 502 });
