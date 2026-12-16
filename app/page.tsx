@@ -60,7 +60,7 @@ function HomeWorkspace(){const [tab,setTab]=useState('all'),[settingsSection,set
     const threadResult=await readResponse(threadResponse);
     if(requestVersion===threadRequestVersion.current){
      setEmailThread(Array.isArray(threadResult.emails)?threadResult.emails:[]);
-     setThreadSyncStatus(result.syncedCount>0?`✓ ${result.syncedCount} new reply synced`:`Checked ${result.scannedCount||0} · Matched ${result.matchedCount||0} · +${result.syncedCount||0} new`);
+     setThreadSyncStatus(`Scanned ${result.scannedCount||0} · Matched ${result.matchedCount||0} · +${result.syncedCount||0} saved${result.matchedCount===0&&result.sampleSenders?.length?` (seen: ${result.sampleSenders.slice(0,3).join(', ')})`:''}`);
     }
    }
   }catch(error){

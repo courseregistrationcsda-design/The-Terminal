@@ -91,43 +91,43 @@ function cleanReplyBody(source: Buffer | Uint8Array | string): string {
 }
 
 function referenceTokens(subject: string): string[] {
-  return [...subject.matchAll(/(CSDA-[A-Z0-9-]+|REF-[A-Z0-9-]+)|\(([A-Z0-9]{8})\)/gi)]
+  return [...subject.matchAll(/(CSDA-[A-Z0-9-]+|REF-[A-Z0-9-]+)|\b([A-Z0-9]{8})\b/gi)]
     .map((match) => (match[1] || match[2] || '').toUpperCase()).filter(Boolean);
 }
 
 function collectExternalSenders(envelope: any, rawSource: string): string[] {
   const candidates: string[] = [];
-  for (const address of [...(envelope?.replyTo || []), ...(envelope?.from || [])]) {
+  for (const address of [...(envelope?.from || []), ...(envelope?.replyTo || [])]) {
     if (typeof address?.address === 'string') candidates.push(address.address);
   }
-  const headerLines = rawSource.match(/^\s*>*\s*(?:Reply-To|From|X-Original-Sender):.*$/gim) || [];
-  for (const line of headerLines) {
-    candidates.push(...(line.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || []));
-  }
-  const excluded = new Set([...OWN_ADDRESSES, 'noreply', 'no-reply', 'mailer-daemon']);
+  candidates.push(...((rawSource.slice(0, 4000).match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [])));
   return [...new Set(candidates.map((address) => address.trim().toLowerCase()).filter((address) => {
     const localPart = address.split('@')[0];
     const domain = address.split('@')[1] || '';
-    return Boolean(address) && !excluded.has(address) && !/^(?:no.?reply|mailer-daemon)$/i.test(localPart) && domain !== 'google.com';
+    return Boolean(address)
+      && !OWN_ADDRESSES.has(address)
+      && !/^(?:mailer-daemon|no.?reply)@/i.test(address)
+      && domain !== 'google.com';
   }))];
 }
 
-function findSubmission(submissions: Record<string, any>[], subject: string, senderEmail: string): Record<string, any> | undefined {
+function findSubmission(submissions: Record<string, any>[], subject: string, senderEmails: string[]): { submission: Record<string, any>; senderEmail: string } | undefined {
   const tokens = referenceTokens(subject);
   if (tokens.length) {
     const referenceMatch = submissions.find((submission) => {
       const referenceData = `${String(submission.reference_id || '')} ${JSON.stringify(submission.raw_payload || {})}`.toUpperCase();
       return tokens.some((token) => referenceData.includes(token));
     });
-    if (referenceMatch) return referenceMatch;
+    if (referenceMatch) return { submission: referenceMatch, senderEmail: senderEmails[0] || '' };
   }
-  const sender = senderEmail.toLowerCase();
-  return submissions.find((submission) => {
-    if (String(submission.status || '').toLowerCase() === 'archived') return false;
+  for (const submission of submissions) {
+    if (String(submission.status || '').toLowerCase() === 'archived') continue;
     const clientEmail = typeof submission.client_email === 'string' ? submission.client_email.toLowerCase() : '';
     const rawPayload = JSON.stringify(submission.raw_payload || {}).toLowerCase();
-    return clientEmail === sender || rawPayload.includes(sender);
-  });
+    const senderEmail = senderEmails.find((email) => email === clientEmail || rawPayload.includes(email));
+    if (senderEmail) return { submission, senderEmail };
+  }
+  return undefined;
 }
 
 export async function GET(request: NextRequest) {
@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
   const imapUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const imapPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  if (!imapUser || !imapPass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, matchedSenders: [], newInboundReplies: [] });
+  if (!imapUser || !imapPass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, sampleSenders: [], newInboundReplies: [] });
   const imapHost = (process.env.IMAP_HOST || process.env.SMTP_HOST || 'imap.gmail.com')
     .replace(/^https?:\/\//i, '')
     .replace(/^smtp\./i, 'imap.')
@@ -168,7 +168,7 @@ export async function POST(request: NextRequest) {
   let scannedCount = 0;
   let matchedCount = 0;
   const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
-  const matchedSenders = new Set<string>();
+  const sampleSenders = new Set<string>();
   try {
     const imapClient = new ImapFlow({
       host: imapHost,
@@ -185,16 +185,19 @@ export async function POST(request: NextRequest) {
     await imapClient.connect();
     const messages = [] as Array<{ envelope: any; source: Buffer | Uint8Array; seq: number }>;
     const seenMessageIds = new Set<string>();
+    const seenUidKeys = new Set<string>();
     const fetchLatestFromMailbox = async (mailboxPath: string) => {
       await imapClient.mailboxOpen(mailboxPath);
       const total = imapClient.mailbox ? imapClient.mailbox.exists : 0;
       if (total <= 0) return;
-      const start = Math.max(1, total - 39);
-      for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true })) {
+      const start = Math.max(1, total - 49);
+      for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true, uid: true })) {
         if (!msg.envelope || !msg.source) continue;
+        const uidKey = `${mailboxPath}:${msg.uid}`;
         const messageId = String(msg.envelope.messageId || '').trim().toLowerCase()
           || createHash('sha256').update(asRawString(msg.source)).digest('hex');
-        if (seenMessageIds.has(messageId)) continue;
+        if (seenUidKeys.has(uidKey) || seenMessageIds.has(messageId)) continue;
+        seenUidKeys.add(uidKey);
         seenMessageIds.add(messageId);
         messages.push({ envelope: msg.envelope, source: msg.source, seq: msg.seq });
       }
@@ -207,7 +210,7 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase();
 
     const { data: submissions, error: submissionsError } = await supabase.from('submissions')
-      .select('id, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(200);
+      .select('id, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(300);
     if (submissionsError) throw new Error(submissionsError.message);
     const candidateSubmissions = (submissions || []).filter((submission: Record<string, any>) => {
       if (requestedSubmissionId && String(submission.id) !== requestedSubmissionId) return false;
@@ -221,13 +224,24 @@ export async function POST(request: NextRequest) {
 
     for (const msg of messages) {
       const rawSource = asRawString(msg.source);
-      const externalSenderEmail = collectExternalSenders(msg.envelope, rawSource)[0];
-      if (!externalSenderEmail) continue;
+      const externalSenders = collectExternalSenders(msg.envelope, rawSource);
+      for (const sender of externalSenders) {
+        if (sampleSenders.size < 5) sampleSenders.add(sender);
+      }
+      if (!externalSenders.length) continue;
       const subject = String(msg.envelope.subject || '(no subject)');
-      const submission = findSubmission(candidateSubmissions, subject, externalSenderEmail);
-      if (!submission) continue;
+      const rawLower = rawSource.toLowerCase();
+      const requestedSubmission = requestedSubmissionId
+        ? candidateSubmissions.find((submission) => String(submission.id) === requestedSubmissionId)
+        : undefined;
+      let matched = requestedSubmission && requestedClientEmail
+        && (externalSenders.includes(requestedClientEmail) || rawLower.includes(requestedClientEmail))
+        ? { submission: requestedSubmission, senderEmail: requestedClientEmail }
+        : findSubmission(candidateSubmissions, subject, externalSenders);
+      if (!matched) continue;
       matchedCount += 1;
-      matchedSenders.add(externalSenderEmail);
+      const submission = matched.submission;
+      const externalSenderEmail = matched.senderEmail || externalSenders[0];
       const sentAtIso = msg.envelope.date instanceof Date && !Number.isNaN(msg.envelope.date.getTime())
         ? msg.envelope.date.toISOString() : new Date().toISOString();
       const messageId = String(msg.envelope.messageId || `${submission.id}-${externalSenderEmail}-${createHash('sha256').update(rawSource).digest('hex')}`).trim();
@@ -247,12 +261,12 @@ export async function POST(request: NextRequest) {
         message_id: messageId,
         sent_at: sentAtIso,
       });
-      if (insertError) throw new Error(insertError.message);
+      if (insertError) return NextResponse.json({ ok: false, error: insertError.message }, { status: 200 });
       syncedCount += 1;
       newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject });
     }
 
-    return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies });
+    return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, sampleSenders: [...sampleSenders].slice(0, 5), newInboundReplies });
   } catch (err: any) {
     console.error('Gmail IMAP sync failed:', err);
     const detail = getErrorDetail(err);
