@@ -4,6 +4,12 @@ export type SubmissionDetailLine = {
   price?: string | number;
 };
 
+export type PaymentScheduleItem = {
+  label: string;
+  amount: number | string;
+  due?: string;
+};
+
 export type SubmissionExtraField = {
   key: string;
   label: string;
@@ -14,13 +20,22 @@ export type ParsedSubmissionDetails = {
   clientEmail: string;
   clientPhone: string;
   clientName: string;
+  studentName: string;
+  parentName: string;
+  parentEmail: string;
+  parentPhone: string;
   referenceId: string;
   appSource: string;
   submissionType: string;
   age: string;
   grade: string;
+  modeLabel: string;
+  planLabel: string;
   notes: string;
   quoteLines: SubmissionDetailLine[];
+  paymentSchedule: PaymentScheduleItem[];
+  paymentTotal: number | string | undefined;
+  savingsLabel: string;
   extraFields: SubmissionExtraField[];
 };
 
@@ -55,6 +70,13 @@ function asPrice(value: unknown): string | number | undefined {
   return typeof value === 'string' || typeof value === 'number' ? value : undefined;
 }
 
+function numberFromAmount(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'string') return undefined;
+  const numeric = Number(value.replace(/[₱,$\s]/g, ''));
+  return Number.isFinite(numeric) && value.trim() !== '' ? numeric : undefined;
+}
+
 function titleCase(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -63,31 +85,82 @@ function titleCase(key: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function humanize(value: unknown): string {
+  const raw = asText(value);
+  if (!raw) return '';
+  const normalized = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+  if (normalized === 'f2f' || normalized === 'face to face' || normalized === 'onsite') return 'Face to Face';
+  if (normalized === 'online' || normalized === 'virtual') return 'Online';
+  return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function scheduleSource(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  const record = asRecord(value);
+  for (const key of ['lines', 'items', 'installments', 'payments', 'schedule']) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+  }
+  return [];
+}
+
+function normalizePaymentSchedule(value: unknown): PaymentScheduleItem[] {
+  return scheduleSource(value).map((entry, index) => {
+    const item = asRecord(entry);
+    const amount = asPrice(firstValue(item.amount, item.price, item.total, item.value, item.paymentAmount, item.installmentAmount, item.milestoneAmount, item.amountDue));
+    const due = asText(firstValue(item.due, item.dueDate, item.due_date, item.date));
+    return {
+      label: asText(firstValue(item.label, item.title, item.name, item.description, item.milestone, item.milestoneName, `Payment ${index + 1}`)),
+      amount: amount ?? '',
+      ...(due ? { due } : {}),
+    };
+  }).filter((line) => line.label || line.amount !== '');
+}
+
 const MAPPED_KEYS = new Set([
   'email', 'clientemail', 'client_email', 'parentemail', 'parent_email',
-  'phone', 'clientphone', 'client_phone', 'contactnumber', 'mobile',
-  'studentname', 'student_name', 'clientname', 'client_name', 'fullname', 'full_name', 'name', 'parentname', 'parent_name',
+  'phone', 'clientphone', 'client_phone', 'parentphone', 'parent_phone', 'contactnumber', 'mobile',
+  'student', 'studentname', 'student_name', 'learnername', 'clientname', 'client_name', 'fullname', 'full_name', 'name', 'parentname', 'parent_name', 'guardianname', 'guardian',
   'referenceid', 'reference_id', 'reference', 'ref', 'source', 'appsource', 'app_source',
   'submissiontype', 'submission_type', 'type', 'age', 'studentage', 'student_age', 'grade', 'gradelevel', 'grade_level',
-  'notes', 'message', 'remarks', 'quote', 'plan', 'program', 'term', 'paymentoption', 'payment_option', 'total',
-  'id', 'created_at', 'updated_at', 'timestamp', 'submitted_at', 'raw_payload', 'app_id', 'user_agent', 'metadata',
+  'notes', 'message', 'remarks', 'quote', 'plan', 'program', 'track', 'course', 'term', 'paymentoption', 'payment_option', 'total',
+  'mode', 'deliverymode', 'classmode', 'paymentschedule', 'schedulelines', 'installments', 'amountdue', 'savings',
+  'step', 'submitting', 'legacyscope', 'legacy_scope', 'sourceemail', 'source_email', 'policiesagreed', 'policies_agreed',
+  'id', 'created_at', 'updated_at', 'timestamp', 'submitted_at', 'raw_payload', 'app_id', 'appid', 'user_agent', 'metadata',
 ]);
 
 export function parseSubmissionDetails(submission: Record<string, unknown>): ParsedSubmissionDetails {
   const payload = readPayload(submission.raw_payload);
   const quote = asRecord(payload.quote);
-  const clientEmail = asText(firstValue(
-    submission.client_email, submission.email, submission.contact_email,
-    payload.email, payload.clientEmail, payload.parentEmail, payload.parent_email,
+  const studentRecord = asRecord(payload.student);
+  const studentField = firstValue(
+    typeof payload.student === 'string' ? payload.student : undefined,
+    studentRecord.name, studentRecord.fullName, studentRecord.studentName,
+    payload.studentName, payload.student_name, payload.learnerName,
+  );
+  const hasSeparateStudent = firstValue(
+    payload.student, payload.studentName, payload.student_name, payload.learnerName,
+  ) !== undefined;
+  const fallbackPerson = firstValue(submission.client_name, payload.name, payload.fullName);
+  const studentName = asText(firstValue(studentField, hasSeparateStudent ? undefined : fallbackPerson, ''));
+  const explicitParent = firstValue(payload.parentName, payload.parent_name, payload.guardianName, payload.guardian);
+  const alternateParent = [submission.client_name, payload.name]
+    .map(asText)
+    .find((name) => name && name.toLowerCase() !== studentName.toLowerCase());
+  const parentName = asText(firstValue(
+    explicitParent,
+    hasSeparateStudent ? alternateParent : undefined,
+    '',
   ));
-  const clientPhone = asText(firstValue(
-    submission.client_phone, submission.phone, submission.contact_phone,
-    payload.phone, payload.clientPhone, payload.contactNumber, payload.mobile,
+
+  const parentEmail = asText(firstValue(
+    submission.client_email, payload.email, payload.parentEmail, payload.parent_email,
+    submission.email, submission.contact_email, payload.clientEmail, '',
   ));
-  const clientName = asText(firstValue(
-    submission.client_name, submission.name, submission.full_name, submission.parent_name,
-    payload.studentName, payload.student_name, payload.clientName, payload.fullName, payload.name, payload.parentName,
+  const parentPhone = asText(firstValue(
+    submission.client_phone, payload.phone, payload.parentPhone, payload.parent_phone, payload.contactNumber,
+    submission.phone, submission.contact_phone, payload.clientPhone, payload.mobile, '',
   ));
+  const clientName = studentName || asText(firstValue(fallbackPerson, parentName, ''));
   const rawId = asText(submission.id);
   const referenceId = asText(firstValue(
     submission.reference_id, payload.referenceId, payload.reference_id, payload.reference, payload.ref,
@@ -104,6 +177,18 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   const grade = asText(firstValue(payload.grade, payload.gradeLevel, ''));
   const notes = asText(firstValue(payload.notes, payload.message, payload.remarks, ''));
 
+  const modeRaw = firstValue(payload.mode, payload.deliveryMode, payload.classMode);
+  const modeValue = asText(modeRaw);
+  const modeNormalized = modeValue.toLowerCase().replace(/[_-]+/g, ' ').trim();
+  const modeLabel = !modeValue ? ''
+    : ['f2f', 'face to face', 'onsite'].includes(modeNormalized) ? 'Face to Face'
+      : ['online', 'virtual'].includes(modeNormalized) ? 'Online'
+        : humanize(modeValue);
+
+  const planLabel = [
+    payload.program, payload.track, payload.course, payload.plan, payload.term,
+  ].map(humanize).filter(Boolean).filter((value, index, all) => all.findIndex((candidate) => candidate.toLowerCase() === value.toLowerCase()) === index).join(' · ');
+
   const quoteLines: SubmissionDetailLine[] = Array.isArray(quote.lines)
     ? quote.lines.map((line, index) => {
       const item = asRecord(line);
@@ -115,7 +200,6 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
       };
     })
     : [];
-
   for (const [key, label] of [
     ['plan', 'Plan'], ['program', 'Program'], ['term', 'Term'], ['paymentOption', 'Payment Option'], ['payment_option', 'Payment Option'],
   ] as const) {
@@ -124,26 +208,49 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
       quoteLines.push({ id: `payload-${key}`, label, price: value });
     }
   }
-  const total = asPrice(firstValue(quote.total, payload.total));
+  const total = asPrice(firstValue(payload.total, quote.total));
   if (total !== undefined && total !== '' && !quoteLines.some((line) => line.label.toLowerCase() === 'total')) {
     quoteLines.push({ id: 'quote-total', label: 'Total', price: total });
   }
+
+  const scheduleCandidates = [payload.paymentSchedule, payload.scheduleLines, payload.installments, quote.schedule, quote.lines];
+  const paymentSchedule = scheduleCandidates.map(normalizePaymentSchedule).find((schedule) => schedule.length > 0) ?? [];
+  const explicitPaymentTotal = asPrice(firstValue(payload.total, quote.total, payload.amountDue));
+  const scheduleSum = paymentSchedule.reduce<number | undefined>((sum, item) => {
+    const amount = numberFromAmount(item.amount);
+    return amount === undefined ? sum : (sum ?? 0) + amount;
+  }, undefined);
+  const paymentTotal = explicitPaymentTotal ?? scheduleSum;
+  const savings = firstValue(payload.savings);
+  const savingsNumber = Number(savings);
+  const savingsLabel = savings && Number.isFinite(savingsNumber)
+    ? `(you saved ₱${savingsNumber.toLocaleString()})`
+    : '';
 
   const extraFields = Object.entries(payload)
     .filter(([key, value]) => !MAPPED_KEYS.has(key.toLowerCase()) && ['string', 'number', 'boolean'].includes(typeof value))
     .map(([key, value]) => ({ key, label: titleCase(key), value: value as string | number | boolean }));
 
   return {
-    clientEmail,
-    clientPhone,
+    clientEmail: parentEmail,
+    clientPhone: parentPhone,
     clientName,
+    studentName,
+    parentName,
+    parentEmail,
+    parentPhone,
     referenceId,
     appSource,
     submissionType,
     age,
     grade,
+    modeLabel,
+    planLabel,
     notes,
     quoteLines,
+    paymentSchedule,
+    paymentTotal,
+    savingsLabel,
     extraFields,
   };
 }
