@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ImapFlow } from 'imapflow';
-import { supabase } from '@/lib/supabase';
+import { createHash } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+
+function createServerSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error('Supabase server credentials are not configured.');
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
 
 export const dynamic = 'force-dynamic';
 const OWN_ADDRESSES = new Set(['courseregistration.csda@gmail.com', 'horizonenrollments.csda@gmail.com']);
@@ -115,6 +123,7 @@ function findSubmission(submissions: Record<string, any>[], subject: string, sen
 }
 
 export async function GET(request: NextRequest) {
+  const supabase = createServerSupabase();
   const submissionId = request.nextUrl.searchParams.get('submissionId');
   if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
   const { data, error } = await supabase.from('submission_emails')
@@ -134,25 +143,38 @@ export async function POST(request: NextRequest) {
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
   const user = process.env.SMTP_USER || process.env.GMAIL_USER;
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  if (!user || !pass) return NextResponse.json({ ok: true, syncedCount: 0, scannedCount: 0, matchedCount: 0, newInboundReplies: [] });
+  if (!user || !pass) return NextResponse.json({ ok: true, scannedCount: 0, matchedCount: 0, syncedCount: 0, matchedSenders: [], newInboundReplies: [] });
 
-  const client = new ImapFlow({ host: process.env.IMAP_HOST || 'imap.gmail.com', port: 993, secure: true, auth: { user, pass }, logger: false });
+  const client = new ImapFlow({ host: 'gmail.com', port: 993, secure: true, auth: { user, pass }, logger: false });
   let syncedCount = 0;
   let scannedCount = 0;
   let matchedCount = 0;
   const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
+  const matchedSenders = new Set<string>();
   try {
     await client.connect();
-    await client.mailboxOpen('INBOX');
-    const total = client.mailbox ? client.mailbox.exists : 0;
-    const start = Math.max(1, total - 39);
     const messages = [] as Array<{ envelope: any; source: Buffer | Uint8Array; seq: number }>;
-    if (total > 0) {
+    const seenMessageIds = new Set<string>();
+    const fetchLatestFromMailbox = async (mailboxPath: string) => {
+      await client.mailboxOpen(mailboxPath);
+      const total = client.mailbox ? client.mailbox.exists : 0;
+      if (total <= 0) return;
+      const start = Math.max(1, total - 39);
       for await (const msg of client.fetch(`${start}:*`, { envelope: true, source: true })) {
-        if (msg.envelope && msg.source) messages.push({ envelope: msg.envelope, source: msg.source, seq: msg.seq });
+        if (!msg.envelope || !msg.source) continue;
+        const messageId = String(msg.envelope.messageId || '').trim().toLowerCase()
+          || createHash('sha256').update(asRawString(msg.source)).digest('hex');
+        if (seenMessageIds.has(messageId)) continue;
+        seenMessageIds.add(messageId);
+        messages.push({ envelope: msg.envelope, source: msg.source, seq: msg.seq });
       }
-    }
+    };
+    await fetchLatestFromMailbox('INBOX');
+    const mailboxes = await client.list();
+    const allMail = mailboxes.find((mailbox) => mailbox.path === '[Gmail]/All Mail' || mailbox.name === 'All Mail');
+    if (allMail) await fetchLatestFromMailbox(allMail.path);
     scannedCount = messages.length;
+    const supabase = createServerSupabase();
 
     const { data: submissions, error: submissionsError } = await supabase.from('submissions')
       .select('id, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(200);
@@ -172,12 +194,13 @@ export async function POST(request: NextRequest) {
       const externalSenderEmail = collectExternalSenders(msg.envelope, rawSource)[0];
       if (!externalSenderEmail) continue;
       const subject = String(msg.envelope.subject || '(no subject)');
-      const submission = findSubmission(submissions || [], subject, externalSenderEmail);
+      const submission = findSubmission(candidateSubmissions, subject, externalSenderEmail);
       if (!submission) continue;
       matchedCount += 1;
+      matchedSenders.add(externalSenderEmail);
       const sentAtIso = msg.envelope.date instanceof Date && !Number.isNaN(msg.envelope.date.getTime())
         ? msg.envelope.date.toISOString() : new Date().toISOString();
-      const messageId = String(msg.envelope.messageId || `${submission.id}-${externalSenderEmail}-${sentAtIso}`).trim();
+      const messageId = String(msg.envelope.messageId || `${submission.id}-${externalSenderEmail}-${createHash('sha256').update(rawSource).digest('hex')}`).trim();
       const { data: existing, error: lookupError } = await supabase.from('submission_emails')
         .select('id').eq('message_id', messageId).maybeSingle();
       if (lookupError) return NextResponse.json({ ok: false, error: lookupError.message }, { status: 500 });
@@ -202,10 +225,10 @@ export async function POST(request: NextRequest) {
       newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject });
     }
 
-    return NextResponse.json({ ok: true, syncedCount, scannedCount, matchedCount, newInboundReplies });
+    return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies });
   } catch (error) {
     console.error('Gmail IMAP sync failed:', error);
-    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'Unable to sync the Gmail inbox.', scannedCount, matchedCount, syncedCount, newInboundReplies }, { status: 502 });
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'Unable to sync the Gmail inbox.', scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies }, { status: 502 });
   } finally {
     try { await client.logout(); } catch { /* connection may already be closed */ }
   }
