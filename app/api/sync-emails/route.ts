@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { ImapFlow } from 'imapflow';
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -130,10 +130,10 @@ function findSubmission(submissions: Record<string, any>[], subject: string, sen
   return undefined;
 }
 
-export async function GET(request: NextRequest) {
+async function readThread(request: Request) {
   try {
     const supabase = createServerSupabase();
-    const submissionId = request.nextUrl.searchParams.get('submissionId');
+    const submissionId = new URL(request.url).searchParams.get('submissionId');
     if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
     const { data, error } = await supabase.from('submission_emails')
       .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at')
@@ -146,12 +146,17 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function syncEmails(request: Request) {
   let requestBody: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = await request.json();
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) requestBody = parsed as Record<string, unknown>;
-  } catch { /* An empty body syncs the recent inbox. */ }
+  if (request.method === 'GET') {
+    const params = new URL(request.url).searchParams;
+    requestBody = { submissionId: params.get('submissionId') || '', clientEmail: params.get('clientEmail') || '' };
+  } else {
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) requestBody = parsed as Record<string, unknown>;
+    } catch { /* An empty body syncs the recent inbox. */ }
+  }
   const requestedSubmissionId = typeof requestBody.submissionId === 'string' ? requestBody.submissionId : '';
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
   const imapUser = process.env.SMTP_USER || process.env.GMAIL_USER;
@@ -276,4 +281,19 @@ export async function POST(request: NextRequest) {
       try { await client.logout(); } catch (logoutError) { console.error('IMAP logout error:', logoutError); }
     }
   }
+}
+
+export async function GET(request: Request) {
+  const syncResponse = await syncEmails(request);
+  const syncResult = await syncResponse.json();
+  const submissionId = new URL(request.url).searchParams.get('submissionId');
+  if (!submissionId || syncResult?.ok === false) return NextResponse.json(syncResult, { status: 200 });
+  const threadResponse = await readThread(request);
+  const threadResult = await threadResponse.json();
+  if (threadResult?.ok === false) return NextResponse.json(threadResult, { status: 200 });
+  return NextResponse.json({ ...syncResult, emails: threadResult.emails || [] }, { status: 200 });
+}
+
+export async function POST(request: Request) {
+  return syncEmails(request);
 }
