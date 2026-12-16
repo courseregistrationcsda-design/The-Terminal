@@ -133,11 +133,18 @@ function findSubmission(submissions: Record<string, any>[], subject: string, sen
 async function readThread(request: Request) {
   try {
     const supabase = createServerSupabase();
-    const submissionId = new URL(request.url).searchParams.get('submissionId');
+    const params = new URL(request.url).searchParams;
+    const submissionId = params.get('submissionId');
+    const clientEmail = params.get('clientEmail')?.trim();
     if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
-    const { data, error } = await supabase.from('submission_emails')
-      .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at')
-      .eq('submission_id', submissionId).order('sent_at', { ascending: true });
+    let query = supabase.from('submission_emails')
+      .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at');
+    if (clientEmail) {
+      query = query.or(`submission_id.eq.${submissionId},sender_email.ilike.${clientEmail},recipient_email.ilike.${clientEmail}`);
+    } else {
+      query = query.eq('submission_id', submissionId);
+    }
+    const { data, error } = await query.order('sent_at', { ascending: true });
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true, emails: data || [] });
   } catch (err: any) {
