@@ -686,6 +686,62 @@
   }
 }
 
+@keyframes modalSlideInFromRight {
+  0% { opacity: 0; transform: translate3d(38vw, 0, 0) scale(0.97); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.submission-modal-enter {
+  will-change: transform, opacity;
+  animation: modalSlideInFromRight 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.submission-modal-layer { pointer-events: none; }
+.submission-modal-enter {
+  width: 75vw;
+  max-width: 1120px;
+  max-height: 88vh;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.22);
+}
+.submission-drawer-backdrop {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  background: rgba(243, 244, 246, 0.55);
+}
+.mobile-app-sidebar {
+  z-index: 40 !important;
+  position: relative;
+  background: #F3F4F6;
+}
+@media (min-width: 768px) {
+  .mobile-app-sidebar { position: fixed !important; }
+  .mobile-report-drawer {
+    position: relative !important;
+    inset: auto !important;
+    width: 75vw !important;
+    max-width: 1120px !important;
+    max-height: 88vh !important;
+    height: auto !important;
+    flex: 0 1 auto !important;
+    border: 0 !important;
+    box-shadow: 0 24px 64px -12px rgba(0,0,0,.22) !important;
+  }
+  .submission-drawer-backdrop { display: block !important; }
+}
+@media (max-width: 767px) {
+  .submission-modal-enter {
+    width: 94vw !important;
+    max-width: 94vw !important;
+    max-height: 90vh !important;
+  }
+  .mobile-app-sidebar { position: fixed !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .submission-modal-enter { animation: none !important; opacity: 1 !important; transform: none !important; }
+}
+
 @media (max-width: 767px) {
   .workspace-content {
     display: block;
