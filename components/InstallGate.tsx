@@ -9,7 +9,15 @@ type BeforeInstallPromptEvent = Event & {
 
 type NavigatorWithStandalone = Navigator & { standalone?: boolean };
 
+// TODO (Production Restore): Set to false to re-enable the Option A Strict Install-Only Gate
+const SUSPEND_INSTALL_GATE_FOR_DEV = true;
+
 export default function InstallGate({ children }: { children: ReactNode }) {
+  if (SUSPEND_INSTALL_GATE_FOR_DEV) return <>{children}</>;
+  return <EnforcedInstallGate>{children}</EnforcedInstallGate>;
+}
+
+function EnforcedInstallGate({ children }: { children: ReactNode }) {
   const [isStandalone, setIsStandalone] = useState<boolean | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installFeedback, setInstallFeedback] = useState('');
