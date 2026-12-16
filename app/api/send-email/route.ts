@@ -3,7 +3,16 @@ import nodemailer from 'nodemailer';
 import { supabase } from '@/lib/supabase';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DEFAULT_REPLY_TO = 'horizonenrollments.csda@gmail.com';
+const FOOTER = 'Cordillera School of Digital Arts, Inc. · Baguio City, Philippines';
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>\"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' })[character] || character);
+}
+
+function emailHtml(body: string): string {
+  const paragraphs = body.split(/\n\s*\n/).map((paragraph) => `<p style=\"margin:0 0 16px;\">${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`).join('');
+  return `<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.6; color: #18181B;\">${paragraphs}<p style=\"margin:24px 0 0; color:#52525B;\">${FOOTER}</p></div>`;
+}
 
 export async function POST(request: NextRequest) {
   let payload: Record<string, unknown>;
@@ -21,8 +30,9 @@ export async function POST(request: NextRequest) {
   let subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
   const body = typeof payload.body === 'string' ? payload.body.trim() : '';
   const requestedReplyTo = typeof payload.replyTo === 'string' ? payload.replyTo.trim() : '';
-  const replyTo = EMAIL_PATTERN.test(requestedReplyTo) ? requestedReplyTo : DEFAULT_REPLY_TO;
+  const replyTo = EMAIL_PATTERN.test(requestedReplyTo) ? requestedReplyTo : '';
   const appName = typeof payload.appName === 'string' ? payload.appName.trim() : '';
+  const inReplyTo = typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
   const submissionId = typeof payload.submissionId === 'string' ? payload.submissionId.trim() : '';
   const storeOutbound = async (senderEmail: string, messageId: string | null) => {
     if (!submissionId) return null;
@@ -38,6 +48,8 @@ export async function POST(request: NextRequest) {
     });
     return error;
   };
+
+  if (!inReplyTo) subject = subject.replace(/^Re:\s*/i, '');
 
   if (!EMAIL_PATTERN.test(to)) {
     return NextResponse.json({ ok: false, error: 'A valid recipient email address is required.' }, { status: 400 });
@@ -67,12 +79,18 @@ export async function POST(request: NextRequest) {
         secure: smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
       });
+      const replyHeaders = replyTo && replyTo.toLowerCase() !== smtpUser.toLowerCase()
+        ? { replyTo, sender: smtpUser }
+        : {};
+      const threadingHeaders = inReplyTo ? { inReplyTo, references: inReplyTo } : {};
       const info = await transporter.sendMail({
-        from: `Cordillera School of Digital Arts <${smtpUser}>`,
+        from: `\"CSDA Registrar\" <${smtpUser}>`,
         to,
         subject,
         text: body,
-        replyTo,
+        html: emailHtml(body),
+        ...replyHeaders,
+        ...threadingHeaders,
         ...(appName ? { headers: { 'X-CSDA-App': appName } } : {}),
       });
       const storageError = await storeOutbound(smtpUser, info?.messageId || null);
