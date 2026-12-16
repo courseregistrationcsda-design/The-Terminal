@@ -3,6 +3,15 @@ import { ImapFlow } from 'imapflow';
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function getErrorDetail(err: any): string {
+  if (err?.responseText) return String(err.responseText);
+  if (err?.message) return String(err.message);
+  try { return JSON.stringify(err) || String(err); } catch { return String(err); }
+}
+
 function createServerSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -10,7 +19,6 @@ function createServerSupabase() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-export const dynamic = 'force-dynamic';
 const OWN_ADDRESSES = new Set(['courseregistration.csda@gmail.com', 'horizonenrollments.csda@gmail.com']);
 
 function asRawString(source: Buffer | Uint8Array | string): string {
@@ -133,8 +141,8 @@ export async function GET(request: NextRequest) {
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true, emails: data || [] });
   } catch (err: any) {
-    const detail = err?.responseText || err?.message || String(err);
-    return NextResponse.json({ ok: false, error: detail }, { status: 500 });
+    const detail = getErrorDetail(err);
+    return NextResponse.json({ ok: false, error: detail }, { status: 200 });
   }
 }
 
@@ -155,28 +163,34 @@ export async function POST(request: NextRequest) {
     .split('/')[0]
     .trim() || 'imap.gmail.com';
 
-  const client = new ImapFlow({
-    host: imapHost,
-    port: 993,
-    secure: true,
-    auth: { user: imapUser, pass: imapPass },
-    logger: false,
-  });
+  let client: ImapFlow | null = null;
   let syncedCount = 0;
   let scannedCount = 0;
   let matchedCount = 0;
   const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
   const matchedSenders = new Set<string>();
   try {
-    await client.connect();
+    const imapClient = new ImapFlow({
+      host: imapHost,
+      port: 993,
+      secure: true,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
+      auth: { user: imapUser, pass: imapPass },
+      logger: false,
+    });
+    client = imapClient;
+    imapClient.on('error', (error) => { console.error('IMAP socket error:', error); });
+    await imapClient.connect();
     const messages = [] as Array<{ envelope: any; source: Buffer | Uint8Array; seq: number }>;
     const seenMessageIds = new Set<string>();
     const fetchLatestFromMailbox = async (mailboxPath: string) => {
-      await client.mailboxOpen(mailboxPath);
-      const total = client.mailbox ? client.mailbox.exists : 0;
+      await imapClient.mailboxOpen(mailboxPath);
+      const total = imapClient.mailbox ? imapClient.mailbox.exists : 0;
       if (total <= 0) return;
       const start = Math.max(1, total - 39);
-      for await (const msg of client.fetch(`${start}:*`, { envelope: true, source: true })) {
+      for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true })) {
         if (!msg.envelope || !msg.source) continue;
         const messageId = String(msg.envelope.messageId || '').trim().toLowerCase()
           || createHash('sha256').update(asRawString(msg.source)).digest('hex');
@@ -186,7 +200,7 @@ export async function POST(request: NextRequest) {
       }
     };
     await fetchLatestFromMailbox('INBOX');
-    const mailboxes = await client.list();
+    const mailboxes = await imapClient.list();
     const allMail = mailboxes.find((mailbox) => mailbox.path === '[Gmail]/All Mail' || mailbox.name === 'All Mail');
     if (allMail) await fetchLatestFromMailbox(allMail.path);
     scannedCount = messages.length;
@@ -241,9 +255,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, matchedSenders: [...matchedSenders], newInboundReplies });
   } catch (err: any) {
     console.error('Gmail IMAP sync failed:', err);
-    const detail = err?.responseText || err?.message || String(err);
-    return NextResponse.json({ ok: false, error: detail }, { status: 500 });
+    const detail = getErrorDetail(err);
+    return NextResponse.json({ ok: false, error: detail }, { status: 200 });
   } finally {
-    try { await client.logout(); } catch { /* connection may already be closed */ }
+    if (client) {
+      try { await client.logout(); } catch (logoutError) { console.error('IMAP logout error:', logoutError); }
+    }
   }
 }
