@@ -167,6 +167,7 @@ async function syncEmails(request: Request) {
     } catch { /* An empty body syncs the recent inbox. */ }
   }
   const requestedSubmissionId = typeof requestBody.submissionId === 'string' ? requestBody.submissionId : '';
+  const deepScan = requestBody.deep === true;
   const requestedClientEmail = typeof requestBody.clientEmail === 'string' ? requestBody.clientEmail.trim().toLowerCase() : '';
   const imapUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const imapPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
@@ -184,7 +185,7 @@ async function syncEmails(request: Request) {
   let alreadySavedCount = 0;
   let lastError = '';
   const matchedDetails: Array<{ sender: string; subject: string; status: 'saved' | 'already_saved' | 'skipped' }> = [];
-  const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
+  const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string; messageId: string }> = [];
   const sampleSenders = new Set<string>();
   try {
     const imapClient = new ImapFlow({
@@ -207,9 +208,14 @@ async function syncEmails(request: Request) {
       await imapClient.mailboxOpen(mailboxPath);
       const total = imapClient.mailbox ? imapClient.mailbox.exists : 0;
       if (total <= 0) return;
-      const start = Math.max(1, total - 59);
+      const limit = deepScan ? 50 : 15;
+      const start = Math.max(1, total - (limit - 1));
       for await (const msg of imapClient.fetch(`${start}:*`, { envelope: true, source: true, uid: true })) {
         if (!msg.envelope || !msg.source) continue;
+        const rawSource = asRawString(msg.source);
+        const fromAddress = String(msg.envelope.from?.[0]?.address || '').toLowerCase();
+        const hasExternalForward = /^(?:x-forwarded-for|delivered-to):[^\\r\\n]*horizonenrollments\\.csda@gmail\\.com/im.test(rawSource);
+        if (fromAddress === 'courseregistration.csda@gmail.com' && !hasExternalForward) continue;
         const uidKey = `${mailboxPath}:${msg.uid}`;
         const messageId = String(msg.envelope.messageId || '').trim().toLowerCase()
           || createHash('sha256').update(asRawString(msg.source)).digest('hex');
@@ -280,7 +286,7 @@ async function syncEmails(request: Request) {
       }
       syncedCount += 1;
       matchedDetails.push({ sender: externalSenderEmail, subject, status: 'saved' });
-      newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject });
+      newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject, messageId: uniqueMessageId });
     }
 
     return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, alreadySavedCount, matchedDetails, lastError, sampleSenders: [...sampleSenders].slice(0, 5), newInboundReplies });
