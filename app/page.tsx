@@ -3,6 +3,10 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createClient} from '@supabase/supabase-js';
 import InstallGate from '@/components/InstallGate';
 import { resolveAppTheme } from '@/lib/appThemes';
+import { SUSPEND_LOGIN_FOR_DEV as DEV_MODE_LOGIN_SUSPENDED } from '@/lib/devMode';
+
+// TODO (Production Restore): Set to false in lib/devMode.ts to re-enable the Password Login Screen
+const SUSPEND_LOGIN_FOR_DEV = DEV_MODE_LOGIN_SUSPENDED;
 type Row=Record<string,any>;
 type RegisteredApp={id:string;created_at?:string;app_id:string;display_name:string;app_url?:string|null;source_email?:string|null;is_active:boolean};
 const FALLBACK_REGISTERED_APPS:RegisteredApp[]=[{id:'fallback-csda-term2027',app_id:'csda-term2027',display_name:'CSDA Term 2027',is_active:true},{id:'fallback-saturdaycreators',app_id:'saturdaycreators',display_name:'Saturday Creators',is_active:true},{id:'fallback-homeschoolads',app_id:'homeschoolads',display_name:'Homeschool Ads',is_active:true}];
@@ -25,7 +29,7 @@ function HomeWorkspace(){const [tab,setTab]=useState('csda-term2027'),[rows,setR
  async function setAppActive(app:RegisteredApp,isActive:boolean){setAppFeedback('');setIsSavingAppId(app.id);try{const response=await fetch('/api/registered-apps',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id:app.id,is_active:isActive})});const result=await response.json().catch(()=>({}));if(!response.ok){setAppFeedback(result.error||'Unable to update this app.');return}setRegisteredApps(current=>current.map(item=>item.id===app.id?result.app:item));setToast(isActive?'App restored':'App archived');setTimeout(()=>setToast(''),2000)}catch{setAppFeedback('Unable to reach the app registry. Please try again.')}finally{setIsSavingAppId('')}}
  async function copySetupPrompt(app:RegisteredApp){const prompt=`Connect this app ("${app.display_name}") to The Terminal central receiver at https://theterminal-lake.vercel.app/api/catch.\n\n  ### Strict Rules\n  1. Work **exclusively inside this repository (\`${app.app_id}\`)**—do NOT touch, patch, or push to \`The-Terminal\`.\n  2. When a form is submitted, send a \`POST\` request (\`Content-Type: application/json\`) to https://theterminal-lake.vercel.app/api/catch with:\n     - "app_id": "${app.app_id}"\n     - "source_email": "${app.source_email??''}"\n     - All submitted form fields (\`full_name\`, \`email\`, \`phone\`, plus all remaining custom form fields).\n  3. Do NOT send or require \`x-terminal-key\`—The Terminal authenticates via \`app_id\` + \`source_email\`.\n  4. Wrap the fetch in a non-blocking \`try/catch\` (with a 5-second \`AbortController\` timeout) so a slow network never delays or blocks the visitor's confirmation screen.\n  5. Gate live network calls in automated unit/integration tests so test suites never create fake rows in production.\n  6. Run the build/test suite, commit, and push cleanly to \`main\`.`;try{await navigator.clipboard.writeText(prompt);setToast('Copied!');setTimeout(()=>setToast(''),2000)}catch{setAppFeedback('Clipboard access was unavailable.')}}
  async function copy(v:string){if(v){await navigator.clipboard.writeText(v);setToast('Copied to clipboard');setTimeout(()=>setToast(''),2000)}}
- async function logout(){try{await fetch('/api/logout',{method:'POST'})}finally{localStorage.removeItem('terminal_session');sessionStorage.removeItem('terminal_session');window.location.assign('/login')}}
+ async function logout(){if(SUSPEND_LOGIN_FOR_DEV){setToast('Login gate is currently suspended (Dev Mode)');setTimeout(()=>setToast(''),2500);return}try{await fetch('/api/logout',{method:'POST'})}finally{localStorage.removeItem('terminal_session');sessionStorage.removeItem('terminal_session');window.location.assign('/login')}}
  const title=nav.find(n=>n.id===tab)?.name||'The Terminal';
  const themedAppId=selected?.app_id||(tab==='all'||['settings','banners'].includes(tab)?undefined:tab);
  const themedAppName=registeredApps.find(app=>app.app_id===themedAppId)?.display_name;
@@ -43,4 +47,4 @@ function Status({status}: {status:any}){const s=String(status||'New');const key=
 function csvCell(v:any){return `"${String(v??'').replaceAll('"','""')}"`}function safeParse(v:string){try{return JSON.parse(v)}catch{return v}}
 function chime(){try{const C=window.AudioContext||((window as any).webkitAudioContext);const c=new C();const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(660,c.currentTime);o.frequency.exponentialRampToValueAtTime(880,c.currentTime+.12);g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.08,c.currentTime+.015);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.32);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.34);o.onended=()=>c.close()}catch{}}
 
-export default function Home(){return <InstallGate><HomeWorkspace /></InstallGate>}
+export default function Home(){const [isAuthenticated,setIsAuthenticated]=useState(SUSPEND_LOGIN_FOR_DEV);useEffect(()=>{if(SUSPEND_LOGIN_FOR_DEV)return;setIsAuthenticated(true)},[]);if(!isAuthenticated)return null;return <InstallGate><HomeWorkspace /></InstallGate>}
