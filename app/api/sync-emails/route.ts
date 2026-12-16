@@ -66,26 +66,27 @@ function cleanReplyBody(source: Buffer | Uint8Array | string): string {
   return fresh.join('\n').trim();
 }
 
-function getReferenceValues(submission: Record<string, any>): string[] {
-  const values = [submission.reference_id, submission.referenceId, submission.reference, submission.ref];
-  const raw = payloadRecord(submission.raw_payload);
-  const walk = (record: Record<string, unknown>) => {
-    for (const [key, value] of Object.entries(record)) {
-      if (/reference|^ref(id)?$/i.test(key) && typeof value === 'string') values.push(value);
-      if (value && typeof value === 'object' && !Array.isArray(value)) walk(value as Record<string, unknown>);
-    }
-  };
-  walk(raw);
-  return values.filter((value): value is string => typeof value === 'string' && value.trim() !== '');
+function matchesSubmissionReference(submission: Record<string, any>, tokens: string[]): boolean {
+  if (!tokens.length) return false;
+  const referenceHaystack = `${String(submission.reference_id || '')} ${JSON.stringify(submission.raw_payload || {})}`.toUpperCase();
+  return tokens.some((token) => referenceHaystack.includes(token.toUpperCase()));
+}
+
+function extractForwardedSender(source: Buffer | Uint8Array | string): string {
+  const raw = Buffer.isBuffer(source) ? source.toString('utf8') : Buffer.from(source).toString('utf8');
+  const headers = [...raw.matchAll(/^From:\s*(.*)$/gim)].map((match) => match[1] || '');
+  for (const header of headers) {
+    const address = header.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1] || header.match(/([^\s<>]+@[^\s<>]+)/)?.[1] || '';
+    const normalized = address.trim().toLowerCase();
+    if (normalized && !OWN_ADDRESSES.has(normalized)) return normalized;
+  }
+  return '';
 }
 
 function findSubmission(submissions: Record<string, any>[], subject: string, fromEmail: string): Record<string, any> | undefined {
   const tokens = referenceTokens(subject);
   if (tokens.length) {
-    const byReference = submissions.find((submission) => {
-      const stored = getReferenceValues(submission).flatMap((value) => [value.trim().toUpperCase(), ...referenceTokens(value)]);
-      return tokens.some((token) => stored.includes(token));
-    });
+    const byReference = submissions.find((submission) => matchesSubmissionReference(submission, tokens));
     if (byReference) return byReference;
   }
   return submissions.find((submission) => {
@@ -150,8 +151,12 @@ export async function POST(request: NextRequest) {
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      const uids = await client.search({ since: new Date(Date.now() - 14 * 86400 * 1000) }, { uid: true });
-      const latestUids = (uids || []).slice(-40);
+      const since = new Date(Date.now() - 14 * 86400 * 1000);
+      const [unseenUids, seenUids] = await Promise.all([
+        client.search({ since, seen: false }, { uid: true }),
+        client.search({ since, seen: true }, { uid: true }),
+      ]);
+      const latestUids = [...new Set([...(unseenUids || []), ...(seenUids || [])])].sort((a, b) => a - b).slice(-40);
       const messages = [] as Array<{ envelope: any; source: Buffer | Uint8Array; uid: number }>;
       if (latestUids.length) {
         for await (const message of client.fetch(latestUids, { envelope: true, source: true }, { uid: true })) {
@@ -169,7 +174,12 @@ export async function POST(request: NextRequest) {
       });
 
       for (const message of messages) {
-        const fromEmail = String(message.envelope.from?.[0]?.address || '').trim().toLowerCase();
+        const envelopeReplyTo = String(message.envelope.replyTo?.[0]?.address || '').trim().toLowerCase();
+        let fromEmail = envelopeReplyTo || String(message.envelope.from?.[0]?.address || '').trim().toLowerCase();
+        if (fromEmail === 'horizonenrollments.csda@gmail.com' || fromEmail === 'courseregistration.csda@gmail.com' || fromEmail === smtpUser.toLowerCase()) {
+          const forwardedSender = extractForwardedSender(message.source);
+          if (forwardedSender) fromEmail = forwardedSender;
+        }
         if (!fromEmail || OWN_ADDRESSES.has(fromEmail) || fromEmail === smtpUser.toLowerCase()) continue;
         const subject = String(message.envelope.subject || '(no subject)');
         const submission = findSubmission(candidates, subject, fromEmail);
