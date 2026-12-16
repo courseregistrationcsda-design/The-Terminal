@@ -522,3 +522,192 @@
   font-size: 12px;
   line-height: 1.45;
 }
+
+/* Enrollment Form Copy card */
+.enrollment-form-card {
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #18181b;
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.04);
+}
+
+.enrollment-form-brand-header {
+  padding: 16px 20px;
+  background: var(--brand-primary, #2563eb);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.enrollment-form-brand-header p {
+  margin: 4px 0 0;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.enrollment-form-body {
+  padding: 20px;
+}
+
+.enrollment-form-summary {
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.enrollment-form-summary h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.enrollment-form-summary p {
+  margin: 6px 0 0;
+  color: #71717a;
+  font-size: 11px;
+}
+
+.enrollment-form-rows {
+  margin: 0;
+}
+
+.enrollment-detail-row,
+.enrollment-total-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.8fr) minmax(0, 1.2fr);
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.enrollment-detail-row dt,
+.enrollment-total-row dt {
+  color: #71717a;
+  font-weight: 500;
+}
+
+.enrollment-detail-row dd,
+.enrollment-total-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #18181b;
+  font-weight: 600;
+}
+
+.enrollment-payment-section,
+.enrollment-extra-section {
+  margin-top: 18px;
+}
+
+.enrollment-payment-section h4,
+.enrollment-extra-section h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.enrollment-payment-section .enrollment-detail-row dd,
+.enrollment-total-row dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.enrollment-total-row {
+  border-bottom: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.enrollment-total-row dt,
+.enrollment-total-row dd {
+  color: #18181b;
+  font-weight: 700;
+}
+
+.enrollment-applicant-notes {
+  margin-top: 18px;
+  padding: 13px 14px;
+  border-radius: 10px;
+  background: var(--brand-tint, #eff6ff);
+  color: #27272a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.enrollment-applicant-notes p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+}
+
+@media (min-width: 768px) {
+  .brand-workspace {
+    display: flex;
+    min-height: 100vh;
+  }
+
+  .workspace-content {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    transition: all 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .workspace-main-pane {
+    flex: 1 1 0;
+    min-width: 0;
+    transition: all 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .mobile-report-drawer {
+    position: relative !important;
+    inset: auto !important;
+    width: 460px !important;
+    max-width: 44vw !important;
+    height: 100vh;
+    flex: 0 0 min(460px, 44vw);
+    border-left: 1px solid #e5e7eb;
+    box-shadow: none !important;
+    transition: all 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .submission-drawer-backdrop {
+    display: none !important;
+  }
+
+  .tactile-row.is-drawer-selected {
+    background-color: var(--brand-tint, #eff6ff) !important;
+  }
+
+  .tactile-row.is-drawer-selected > td:first-child {
+    border-left: 3px solid var(--brand-primary, #2563eb);
+  }
+}
+
+@media (max-width: 767px) {
+  .workspace-content {
+    display: block;
+    min-width: 0;
+  }
+
+  .workspace-main-pane {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .submission-drawer-backdrop {
+    display: block;
+  }
+
+  .enrollment-form-body {
+    padding: 16px;
+  }
+
+  .enrollment-detail-row,
+  .enrollment-total-row {
+    grid-template-columns: minmax(96px, 0.75fr) minmax(0, 1.25fr);
+    gap: 10px;
+  }
+}
