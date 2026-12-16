@@ -6,8 +6,8 @@ function calendarDate(value: string | undefined, createdAt?: string): Date | nul
   if (!raw) return null;
   if (/^at enrollment$/i.test(raw)) {
     if (!createdAt) return null;
-    const parts = createdAt.slice(0, 10).split('-').map(Number);
-    return new Date(parts[0], parts[1] - 1, parts[2]);
+    const [year, month, day] = createdAt.slice(0, 10).split('-').map(Number);
+    return new Date(year, month - 1, day);
   }
   const human = raw.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
   if (human) {
@@ -40,18 +40,42 @@ export async function playPaymentFollowUpChime(): Promise<boolean> {
     if (!AudioContextCtor) return false;
     const context = new AudioContextCtor();
     await context.resume();
-    const playTone = (frequency: number, start: number) => {
+    [587.33, 880].forEach((frequency, index) => {
+      const start = context.currentTime + index * 0.2;
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       oscillator.type = 'sine'; oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.0001, context.currentTime + start);
-      gain.gain.linearRampToValueAtTime(0.045, context.currentTime + start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + start + 0.28);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.22, start + 0.025);
+      gain.gain.setTargetAtTime(0.0001, start + 0.06, 0.13);
       oscillator.connect(gain); gain.connect(context.destination);
-      oscillator.start(context.currentTime + start); oscillator.stop(context.currentTime + start + 0.3);
-    };
-    playTone(523.25, 0); playTone(659.25, 0.22);
-    window.setTimeout(() => { void context.close().catch(() => undefined); }, 800);
+      oscillator.start(start); oscillator.stop(start + 0.46);
+    });
+    window.setTimeout(() => { void context.close().catch(() => undefined); }, 1100);
     return true;
   } catch { return false; }
+}
+
+export function armPaymentFollowUpChime(): () => void {
+  let disposed = false;
+  let armed = false;
+  const disarm = () => {
+    if (!armed) return;
+    armed = false;
+    window.removeEventListener('pointerdown', onGesture);
+    window.removeEventListener('keydown', onGesture);
+  };
+  const onGesture = () => {
+    disarm();
+    void playPaymentFollowUpChime();
+  };
+  const arm = () => {
+    if (disposed || armed) return;
+    armed = true;
+    window.addEventListener('pointerdown', onGesture, { once: true });
+    window.addEventListener('keydown', onGesture, { once: true });
+  };
+  arm();
+  const timer = window.setInterval(() => { disarm(); arm(); }, 30 * 60 * 1000);
+  return () => { disposed = true; disarm(); window.clearInterval(timer); };
 }
