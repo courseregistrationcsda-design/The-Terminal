@@ -1,17 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SUSPEND_LOGIN_FOR_DEV } from './lib/devMode';
-async function digest(value: string) { const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join(''); }
-export async function middleware(req: NextRequest) {
- if (req.nextUrl.pathname.startsWith('/api/login') || req.nextUrl.pathname.startsWith('/api/catch') || req.nextUrl.pathname.startsWith('/api/submit-to-terminal') || req.nextUrl.pathname.startsWith('/_next') || req.nextUrl.pathname === '/favicon.ico') return NextResponse.next();
- if (SUSPEND_LOGIN_FOR_DEV) {
-  if (req.nextUrl.pathname === '/login') return NextResponse.redirect(new URL('/', req.url));
-  return NextResponse.next();
- }
- const expected = process.env.TERMINAL_LOGIN_PASSWORD;
- if (!expected) return NextResponse.next();
- const cookie = req.cookies.get('terminal_session')?.value || ''; const valid = await digest(expected);
- if (cookie === valid) return NextResponse.next();
- if (req.nextUrl.pathname.startsWith('/api/')) return NextResponse.json({ error: 'Unauthorized' }, {status:401});
- return NextResponse.rewrite(new URL('/login', req.url));
+const PUBLIC_PATHS = new Set([
+  '/login', '/api/login', '/api/logout', '/api/catch', '/api/version',
+  '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico',
+]);
+
+async function hasValidSession(request: NextRequest): Promise<boolean> {
+  const expected = process.env.TERMINAL_LOGIN_PASSWORD;
+  if (!expected) return false;
+  const cookie = request.cookies.get('terminal_session')?.value || '';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(expected));
+  const expectedDigest = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return cookie === expectedDigest;
 }
-export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*'] };
+
+export async function middleware(req: NextRequest) {
+  const pathname = req.nextUrl.pathname;
+  if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/_next/')) return NextResponse.next();
+  if (await hasValidSession(req)) return NextResponse.next();
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  }
+  return NextResponse.redirect(new URL('/login', req.url));
+}
+
+export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*', '/sw.js', '/manifest.json', '/csda2027.webp'] };

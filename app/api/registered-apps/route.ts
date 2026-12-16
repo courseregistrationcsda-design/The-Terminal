@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
 const APP_COLUMNS = 'id, created_at, app_id, display_name, app_url, source_email, is_active';
 const DEFAULT_SOURCE_EMAIL = 'courseregistration.csda@gmail.com';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const { data, error } = await supabase
     .from('registered_apps')
     .select(APP_COLUMNS)
@@ -14,6 +16,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -51,6 +54,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let body: Record<string, unknown>;
   try {
     body = await req.json();

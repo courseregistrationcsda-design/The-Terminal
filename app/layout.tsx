@@ -1,6 +1,7 @@
 import './globals.css';
 import Script from 'next/script';
 import TactileFeedbackProvider from '@/components/TactileFeedbackProvider';
+import AutoUpdateWatcher from '@/components/AutoUpdateWatcher';
 
 // Creator & Concept: Niño Jose B. Seriosa — Cordillera School of Digital Arts, Inc.
 export const metadata = {
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <TactileFeedbackProvider />
         {children}
+        <AutoUpdateWatcher />
         <Script id="pwa-service-worker" strategy="afterInteractive">
           {`if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }`}
         </Script>

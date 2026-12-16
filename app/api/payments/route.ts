@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +55,7 @@ function safePathSegment(value: string): string {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return errorResponse('submissionId is required', 400);
 
@@ -64,10 +66,18 @@ export async function GET(request: NextRequest) {
     .order('payment_date', { ascending: true })
     .order('confirmed_at', { ascending: true });
   if (error) return errorResponse('Unable to retrieve payment records.', 500);
-  return NextResponse.json({ payments: data ?? [] });
+  const { data: scheduleVersions, error: scheduleError } = await supabase
+    .from('submission_schedule_versions')
+    .select('*')
+    .eq('submission_id', submissionId)
+    .order('version_number', { ascending: true });
+  if (scheduleError) return errorResponse('Unable to retrieve payment schedule versions.', 500);
+  const versions = scheduleVersions ?? [];
+  return NextResponse.json({ payments: data ?? [], scheduleVersions: versions, latestSchedule: versions.at(-1) ?? null });
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let fields: Record<string, unknown>;
   let receipt: File | undefined;
   try {
@@ -94,6 +104,29 @@ export async function POST(request: NextRequest) {
   if (!Number.isFinite(amount) || amount <= 0) return errorResponse('amount must be a number greater than zero.', 400);
   if (confirmed_by.length < 2) return errorResponse('Confirming registrar name is required.', 400);
   if (fields.notes !== undefined && typeof fields.notes !== 'string') return errorResponse('notes must be a string.', 400);
+  const parseSchedule = (value: unknown): unknown[] | undefined => {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (Array.isArray(value)) return value;
+    if (typeof value !== 'string') throw new Error('Schedule values must be JSON arrays.');
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error('Schedule values must be JSON arrays.');
+    return parsed;
+  };
+  let originalSchedule: unknown[] | undefined;
+  let revisedSchedule: unknown[] | undefined;
+  try {
+    originalSchedule = parseSchedule(fields.originalSchedule);
+    revisedSchedule = parseSchedule(fields.revisedSchedule);
+  } catch (error) {
+    return errorResponse(error instanceof Error ? error.message : 'Invalid schedule data.', 400);
+  }
+  const inferredNetTotal = originalSchedule?.reduce<number>((sum, stage) => {
+    if (!stage || typeof stage !== 'object') return sum;
+    const record = stage as Record<string, unknown>;
+    return sum + (Number(record.amountDue ?? record.amount) || 0);
+  }, 0) || 0;
+  const netTotal = Number(fields.net_total ?? fields.netTotal ?? inferredNetTotal);
+  if (!Number.isFinite(netTotal) || netTotal < 0) return errorResponse('net_total must be a valid non-negative amount.', 400);
 
   let receipt_path: string | null = null;
   let receipt_url: string | null = null;
@@ -109,6 +142,27 @@ export async function POST(request: NextRequest) {
     receipt_path = storagePath;
     receipt_url = supabase.storage.from(RECEIPT_BUCKET).getPublicUrl(storagePath).data.publicUrl;
   }
+
+  const { data: existingVersions, error: versionsLookupError } = await supabase
+    .from('submission_schedule_versions')
+    .select('*')
+    .eq('submission_id', submission_id)
+    .order('version_number', { ascending: true });
+  if (versionsLookupError) {
+    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
+    return errorResponse('Unable to load existing schedule versions.', 500);
+  }
+  const { data: priorPayments, error: priorPaymentsError } = await supabase
+    .from('submission_payments')
+    .select('amount')
+    .eq('submission_id', submission_id);
+  if (priorPaymentsError) {
+    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
+    return errorResponse('Unable to load existing payment totals.', 500);
+  }
+  const existingScheduleVersions = existingVersions ?? [];
+  const maxVersion = existingScheduleVersions.reduce((max, version) => Math.max(max, Number(version.version_number) || 0), 0);
+  const totalPaidBefore = (priorPayments ?? []).reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
 
   const confirmed_at = new Date().toISOString();
   const { data: insertedRow, error: insertError } = await supabase
@@ -139,6 +193,45 @@ export async function POST(request: NextRequest) {
     return errorResponse('Unable to record payment.', 500);
   }
 
+  const newTotalPaid = Math.round((totalPaidBefore + amount) * 100) / 100;
+  if (!existingScheduleVersions.some((version) => Number(version.version_number) === 1) && originalSchedule) {
+    const { error: originalVersionError } = await supabase.from('submission_schedule_versions').insert({
+      submission_id,
+      version_number: 1,
+      version_label: 'v1 — Original Enrollment Schedule',
+      reason: 'Initial student enrollment schedule',
+      net_total: netTotal,
+      total_paid: 0,
+      balance_due: netTotal,
+      schedule_snapshot: originalSchedule,
+      confirmed_by,
+    });
+    if (originalVersionError) return errorResponse('Payment was recorded, but the original schedule version could not be saved.', 500);
+  }
+  const nextVersion = (maxVersion || 1) + 1;
+  const latestExistingSnapshot = existingScheduleVersions.at(-1)?.schedule_snapshot;
+  const scheduleSnapshot = revisedSchedule ?? (Array.isArray(latestExistingSnapshot) ? latestExistingSnapshot : originalSchedule ?? []);
+  const versionLabel = `v${nextVersion} — Revised After ₱${Number(amount).toLocaleString('en-PH')} Payment`;
+  const { error: revisedVersionError } = await supabase.from('submission_schedule_versions').insert({
+    submission_id,
+    version_number: nextVersion,
+    version_label: versionLabel,
+    reason: notes || `Payment recorded (Ref: ${or_reference})`,
+    net_total: netTotal,
+    total_paid: newTotalPaid,
+    balance_due: Math.max(0, netTotal - newTotalPaid),
+    schedule_snapshot: scheduleSnapshot,
+    confirmed_by,
+  });
+  if (revisedVersionError) return errorResponse('Payment was recorded, but its revised schedule version could not be saved.', 500);
+  const { data: savedVersions, error: savedVersionsError } = await supabase
+    .from('submission_schedule_versions')
+    .select('*')
+    .eq('submission_id', submission_id)
+    .order('version_number', { ascending: true });
+  if (savedVersionsError) return errorResponse('Payment and schedule were recorded, but the latest version could not be loaded.', 500);
+  const scheduleVersions = savedVersions ?? [];
+
   const timestamp = new Date().toISOString();
   const auditLine = `[${timestamp.slice(0, 16).replace('T', ' ')}] PERMANENT PAYMENT: ₱${amount.toLocaleString('en-PH', { minimumFractionDigits: 2 })} via ${method} (Ref: ${or_reference}) — Confirmed by ${confirmed_by}${receipt_url ? ' [Deposit Slip Attached]' : ''}`;
   const { data: submission, error: submissionError } = await supabase
@@ -156,17 +249,20 @@ export async function POST(request: NextRequest) {
     .eq('id', submission_id);
   if (auditError) return errorResponse('Payment was recorded, but its audit note could not be saved.', 500);
 
-  return NextResponse.json({ payment: insertedRow }, { status: 201 });
+  return NextResponse.json({ payment: insertedRow, scheduleVersions, latestSchedule: scheduleVersions.at(-1) ?? null }, { status: 201 });
 }
 
-export async function PATCH() {
+export async function PATCH(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }
 
-export async function PUT() {
+export async function PUT(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   return errorResponse(IMMUTABLE_ERROR, 405);
 }

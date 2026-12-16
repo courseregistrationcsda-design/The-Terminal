@@ -1,0 +1,97 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const BUCKET = 'payment-receipts';
+const MAX_SELFIE_BYTES = 5 * 1024 * 1024;
+const IMMUTABLE_ERROR = 'Registrar audit logs are permanent and cannot be modified or deleted.';
+
+type VaultAction = 'VAULT_OPEN' | 'PRINT_VERSION';
+
+function responseError(error: string, status: number) {
+  return NextResponse.json({ error }, { status });
+}
+
+function safeSegment(value: string) {
+  return value.normalize('NFKD').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100) || 'unknown';
+}
+
+export async function GET(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
+  if (!submissionId) return responseError('submissionId is required', 400);
+  const { data, error } = await supabase.from('submission_vault_audits')
+    .select('*').eq('submission_id', submissionId).order('accessed_at', { ascending: false });
+  if (error) return responseError('Unable to retrieve registrar access history.', 500);
+  return NextResponse.json({ audits: data ?? [] });
+}
+
+export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  if (!request.headers.get('content-type')?.toLowerCase().includes('multipart/form-data')) {
+    return responseError('multipart/form-data is required.', 400);
+  }
+  let form: FormData;
+  try { form = await request.formData(); }
+  catch { return responseError('Invalid multipart request.', 400); }
+
+  const submission_id = String(form.get('submission_id') || '').trim();
+  const reference_id = String(form.get('reference_id') || '').trim();
+  const registrar_name = String(form.get('registrar_name') || '').trim();
+  const rawAction = String(form.get('action_type') || '').trim();
+  const action_type = rawAction as VaultAction;
+  const selfie = form.get('selfie');
+  if (!submission_id) return responseError('submission_id is required.', 400);
+  if (!reference_id) return responseError('reference_id is required.', 400);
+  if (registrar_name.length < 2) return responseError('Registrar full name is required.', 400);
+  if (action_type !== 'VAULT_OPEN' && action_type !== 'PRINT_VERSION') return responseError('Invalid action_type.', 400);
+  if (!(selfie instanceof File) || selfie.size <= 0) return responseError('A registrar selfie is required.', 400);
+  if (selfie.type !== 'image/webp') return responseError('Registrar selfie must be in .webp format.', 400);
+  if (selfie.size > MAX_SELFIE_BYTES) return responseError('Registrar selfie must be 5 MB or smaller.', 400);
+
+  const selfie_path = `audit-selfies/${safeSegment(reference_id)}/${Date.now()}_${crypto.randomUUID()}.webp`;
+  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(selfie_path, await selfie.arrayBuffer(), {
+    contentType: 'image/webp', upsert: false,
+  });
+  if (uploadError) return responseError('Unable to store registrar selfie.', 500);
+  const selfie_url = supabase.storage.from(BUCKET).getPublicUrl(selfie_path).data.publicUrl;
+  const accessed_at = new Date().toISOString();
+  const user_agent = request.headers.get('user-agent') || '';
+  const { data: insertedRow, error: insertError } = await supabase.from('submission_vault_audits').insert({
+    submission_id,
+    reference_id,
+    registrar_name,
+    action_type,
+    selfie_path,
+    selfie_url,
+    user_agent,
+    accessed_at,
+  }).select('*').single();
+  if (insertError || !insertedRow) {
+    await supabase.storage.from(BUCKET).remove([selfie_path]);
+    return responseError('Unable to save permanent registrar access log.', 500);
+  }
+
+  const auditLine = `[${accessed_at.slice(0, 16).replace('T', ' ')}] VAULT ACCESS (${action_type}): Opened by ${registrar_name} [Selfie Verified]`;
+  const { data: submission, error: readError } = await supabase.from('submissions')
+    .select('registrar_notes').eq('id', submission_id).maybeSingle();
+  if (readError) return responseError('Access was logged, but the security note could not be loaded.', 500);
+  const existingNotes = typeof submission?.registrar_notes === 'string' ? submission.registrar_notes.trim() : '';
+  const { error: noteError } = await supabase.from('submissions').update({
+    registrar_notes: existingNotes ? `${existingNotes}\n${auditLine}` : auditLine,
+  }).eq('id', submission_id);
+  if (noteError) return responseError('Access was logged, but the security note could not be saved.', 500);
+  return NextResponse.json({ audit: insertedRow }, { status: 201 });
+}
+
+export async function PATCH(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); return responseError(IMMUTABLE_ERROR, 405); }
+export async function PUT(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  return responseError(IMMUTABLE_ERROR, 405);
+}
+export async function DELETE(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); return responseError(IMMUTABLE_ERROR, 405); }
