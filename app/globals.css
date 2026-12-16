@@ -208,28 +208,22 @@
 @keyframes terminalSplashPopOut {
   0% {
     opacity: 0;
-    transform: scale(0.58) translate3d(0, 14px, 0);
+    transform: translate3d(0, 18px, 0) scale(0.55);
   }
-  38% {
+  25% {
     opacity: 1;
-    transform: scale(0.84) translate3d(0, 4px, 0);
-  }
-  66% {
-    opacity: 1;
-    transform: scale(1.055) translate3d(0, -4px, 0);
-  }
-  84% {
-    transform: scale(0.992) translate3d(0, 1px, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .login-popout-card {
   transform-origin: center center;
-  animation: terminalSplashPopOut 2000ms cubic-bezier(0.42, 0, 0.2, 1) both;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: terminalSplashPopOut 950ms cubic-bezier(0.22, 1.38, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -237,6 +231,7 @@
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
+    will-change: auto;
   }
 }
 
