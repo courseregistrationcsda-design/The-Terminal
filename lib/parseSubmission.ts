@@ -202,11 +202,11 @@ function splitPlanCourse(value: unknown): { course: string; subtitle?: string; p
 const MAPPED_KEYS = new Set([
   'email', 'clientemail', 'client_email', 'parentemail', 'parent_email',
   'phone', 'clientphone', 'client_phone', 'parentphone', 'parent_phone', 'contactnumber', 'mobile',
-  'student', 'studentname', 'student_name', 'learnername', 'clientname', 'client_name', 'fullname', 'full_name', 'name', 'parentname', 'parent_name', 'guardianname', 'guardian',
+  'student', 'studentname', 'student_name', 'studentemail', 'student_email', 'learnername', 'clientname', 'client_name', 'fullname', 'full_name', 'name', 'parent', 'parentname', 'parent_name', 'guardianname', 'guardian',
   'referenceid', 'reference_id', 'reference', 'ref', 'source', 'appsource', 'app_source',
   'submissiontype', 'submission_type', 'type', 'age', 'studentage', 'student_age', 'grade', 'gradelevel', 'grade_level',
   'notes', 'message', 'remarks', 'quote', 'plan', 'program', 'track', 'course', 'term', 'paymentoption', 'payment_option', 'total',
-  'mode', 'deliverymode', 'classmode', 'paymentschedule', 'paymentdates', 'schedule', 'stages', 'schedulelines', 'tranches', 'installments', 'amountdue', 'savings', 'paymentplan', 'paymentschedulelabel', 'installmentplan',
+  'mode', 'learningmode', 'deliverymode', 'classmode', 'starts', 'paymentschedule', 'paymentdates', 'schedule', 'stages', 'schedulelines', 'tranches', 'installments', 'amountdue', 'savings', 'paymentplan', 'paymentschedulelabel', 'installmentplan',
   'step', 'submitting', 'legacyscope', 'legacy_scope', 'sourceemail', 'source_email', 'policiesagreed', 'policies_agreed',
   'id', 'created_at', 'updated_at', 'timestamp', 'submitted_at', 'raw_payload', 'app_id', 'appid', 'user_agent', 'metadata',
 ]);
@@ -214,6 +214,10 @@ const MAPPED_KEYS = new Set([
 export function parseSubmissionDetails(submission: Record<string, unknown>): ParsedSubmissionDetails {
   const payload = readPayload(submission.raw_payload);
   const quote = typeof payload.quote === 'string' ? readPayload(payload.quote) : asRecord(payload.quote);
+  const quoteLinesAreSchedule = Array.isArray(quote.lines) && quote.lines.some((entry) => {
+    const item = asRecord(entry);
+    return firstValue(item.stage, item.stageNumber, item.share, item.due, item.dueDate, item.due_date) !== undefined;
+  });
   const studentRecord = asRecord(payload.student);
   const studentField = firstValue(
     typeof payload.student === 'string' ? payload.student : undefined,
@@ -225,7 +229,8 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   ) !== undefined;
   const fallbackPerson = firstValue(submission.client_name, payload.name, payload.fullName);
   const studentName = asText(firstValue(studentField, hasSeparateStudent ? undefined : fallbackPerson, ''));
-  const explicitParent = firstValue(payload.parentName, payload.parent_name, payload.guardianName, payload.guardian);
+  const parentRecord = asRecord(payload.parent);
+  const explicitParent = firstValue(payload.parentName, payload.parent_name, typeof payload.parent === 'string' ? payload.parent : undefined, parentRecord.name, parentRecord.fullName, parentRecord.parentName, payload.guardianName, payload.guardian);
   const alternateParent = [submission.client_name, payload.name]
     .map(asText)
     .find((name) => name && name.toLowerCase() !== studentName.toLowerCase());
@@ -236,7 +241,7 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   ));
 
   const parentEmail = asText(firstValue(
-    submission.client_email, payload.email, payload.parentEmail, payload.parent_email,
+    submission.client_email, payload.email, payload.parentEmail, payload.parent_email, payload.studentEmail, payload.student_email,
     submission.email, submission.contact_email, payload.clientEmail, '',
   ));
   const parentPhone = asText(firstValue(
@@ -252,15 +257,15 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   const appSource = asText(firstValue(
     submission.app_source, payload.source, payload.appSource, submission.app_id, 'Website',
   ));
-  const hasEnrollmentData = ['quote', 'plan', 'age', 'grade'].some((key) => payload[key] !== undefined && payload[key] !== null && payload[key] !== '');
+  const hasEnrollmentData = ['quote', 'plan', 'program', 'course', 'age', 'grade', 'paymentPlan', 'payment_plan'].some((key) => payload[key] !== undefined && payload[key] !== null && payload[key] !== '');
   const submissionType = asText(firstValue(
-    submission.submission_type, payload.submissionType, payload.type, hasEnrollmentData ? 'Enrollment' : 'Inquiry',
+    submission.submission_type, payload.submissionType, payload.submission_type, payload.type, hasEnrollmentData ? 'Enrollment' : 'Inquiry',
   ));
   const age = asText(firstValue(payload.age, payload.studentAge, ''));
   const grade = asText(firstValue(payload.grade, payload.gradeLevel, ''));
   const notes = asText(firstValue(payload.notes, payload.message, payload.remarks, ''));
 
-  const modeRaw = firstValue(payload.mode, payload.deliveryMode, payload.classMode);
+  const modeRaw = firstValue(payload.learningMode, payload.mode, payload.deliveryMode, payload.classMode);
   const modeValue = asText(modeRaw);
   const modeNormalized = modeValue.toLowerCase().replace(/[_-]+/g, ' ').trim();
   const modeLabel = !modeValue ? ''
@@ -268,7 +273,13 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
       : ['online', 'virtual'].includes(modeNormalized) ? 'Online'
         : humanize(modeValue);
 
-  const planLabel = [
+  const appId = asText(firstValue(submission.app_id, payload.app_id, '')).toLowerCase();
+  const isCsdaTerm2027 = appId === 'csda-term2027' || asText(firstValue(submission.app_source, payload.app_source, payload.source, '')).toLowerCase().includes('csda 2027 term classes');
+  const isHomeschoolAds = appId === 'homeschoolads' || asText(firstValue(submission.app_source, payload.app_source, payload.source, '')).toLowerCase().includes('homeschool ads');
+  const specializedPlan = isCsdaTerm2027
+    ? asText(firstValue(payload.plan, payload.program, payload.course, ''))
+    : isHomeschoolAds ? asText(firstValue(payload.program, payload.course, payload.plan, '')) : '';
+  const planLabel = specializedPlan || [
     payload.program, payload.track, payload.course, payload.plan, payload.term,
   ].map(humanize).filter(Boolean).filter((value, index, all) => all.findIndex((candidate) => candidate.toLowerCase() === value.toLowerCase()) === index).join(' · ');
 
@@ -297,9 +308,9 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   }
 
   const layers = [payload, quote, asRecord(payload.pricing), asRecord(payload.summary), asRecord(payload.payment)];
-  const totalKeys = ['totalPayable','total_payable','totalAmount','total_amount','netTotal','net_total','finalAmount','final_amount','amountDue','amount_due','total','amount','price'];
+  const totalKeys = ['totalPayable','total_payable','totalAmount','total_amount','netTotal','net_total','finalAmount','final_amount','amountDue','amount_due','total','amount','price','rate'];
   const discountKeys = ['discountAmount','discount_amount','saved','youSaved','you_saved','savings','promoDiscount','promo_discount','discount','lessDiscount'];
-  const grossKeys = ['grossSubtotal','gross_subtotal','subtotal','sub_total','grossAmount','gross_amount','regularPrice','regular_price','originalPrice','original_price'];
+  const grossKeys = ['grossSubtotal','gross_subtotal','subtotal','sub_total','grossAmount','gross_amount','regularPrice','regular_price','originalPrice','original_price','rate'];
   const findSummaryAmount = (pattern: RegExp) => collectStrings(payload).map(text => text.match(pattern)?.[1]).find(Boolean);
   const totalRaw = firstCandidate(layers, totalKeys) ?? findSummaryAmount(/(?:total|amount\s*due)\s*[:=]?\s*[₱P]?\s*([\d,]+(?:\.\d+)?)/i);
   let totalPayable = parseCurrencyNumber(totalRaw);
@@ -315,11 +326,12 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   let discountLabel = asText(firstValue(payload.discountLabel, payload.discount_label, payload.promoName, payload.promo_name, detectedPromoLabel, discountAmount > 0 ? 'Discount' : ''));
   discountLabel = discountLabel.replace(/^less\s*[—–:-]?\s*/i, '').replace(/\s*\(\d+(?:\.\d+)?%\)\s*$/, '').trim() || (discountAmount > 0 ? 'Discount' : '');
   discountLabel = discountLabel.match(PROMO_PREFIX)?.[1] || discountLabel;
+  if (isCsdaTerm2027 && discountAmount > 0) discountLabel = 'Promo / Early Bird Discount';
   const explicitGross = parseCurrencyNumber(firstCandidate(layers, grossKeys));
 
   const explicitCourseValue = firstCandidate(layers, ['courseName','course_name','course','subject','program','track']);
   const coursePlanValue = firstCandidate(layers, ['planName','plan_name','selectedPlan','plan']);
-  const rawCourseCollections = [payload.courses, payload.enrolledCourses, payload.selectedCourses, quote.courses, quote.lines].find(Array.isArray) as unknown[] | undefined;
+  const rawCourseCollections = [payload.courses, payload.enrolledCourses, payload.selectedCourses, quote.courses, quoteLinesAreSchedule ? undefined : quote.lines].find(Array.isArray) as unknown[] | undefined;
   const enrolledCourses: EnrolledCourse[] = [];
   if (rawCourseCollections) rawCourseCollections.forEach((entry: unknown) => {
     const item = asRecord(entry);
@@ -331,9 +343,13 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     if (parsedName.course && !/^(total|subtotal|discount|less)/i.test(parsedName.course)) enrolledCourses.push({ course: parsedName.course, ...(parsedName.subtitle ? { subtitle: parsedName.subtitle } : {}), ...(asText(firstValue(item.hours, item.durationHours, item.duration)) ? { hours: firstValue(item.hours, item.durationHours, item.duration) as string | number } : {}), rate });
   });
   if (!enrolledCourses.length) {
-    const source = firstValue(explicitCourseValue, coursePlanValue, planLabel);
+    const source = firstValue(specializedPlan, explicitCourseValue, coursePlanValue, planLabel);
     const parsedName = splitPlanCourse(source);
     if (parsedName.course) enrolledCourses.push({ course: parsedName.course, ...(parsedName.subtitle ? { subtitle: parsedName.subtitle } : {}), rate: 0 });
+  }
+  if (specializedPlan && enrolledCourses.length) {
+    enrolledCourses[0].course = specializedPlan;
+    enrolledCourses[0].subtitle = undefined;
   }
   const quoteCourseRows = quoteLines.filter(line => parseCurrencyNumber(line.price) > 0 && !/^(total|subtotal|discount|less)/i.test(line.label));
   if (rawCourseCollections === quote.lines && enrolledCourses.length === 0) quoteCourseRows.forEach(line => enrolledCourses.push({ course: splitPlanCourse(line.label).course, rate: parseCurrencyNumber(line.price) }));
@@ -344,9 +360,9 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   if (!explicitGross && totalPayable > 0 && discountAmount > 0 && grossSubtotal <= totalPayable) grossSubtotal = totalPayable + discountAmount;
   if (enrolledCourses.length === 1) enrolledCourses[0].rate = grossSubtotal || enrolledCourses[0].rate;
   if (enrolledCourses.length > 1 && !courseSum && grossSubtotal > 0) enrolledCourses.forEach(course => { course.rate = Math.round(grossSubtotal / enrolledCourses.length * 100) / 100; });
-  let scheduleSummary = asText(firstValue(payload.scheduleSummary, payload.schedule_summary, payload.classSchedule, payload.scheduleLabel));
-  const rawSessionDates = firstValue(payload.sessionDates, payload.session_dates, payload.sessions);
-  const sessionDates = Array.isArray(rawSessionDates) ? rawSessionDates.map(item => asText(firstValue(asRecord(item).date, asRecord(item).startsAt, asRecord(item).startDate, item))).filter(Boolean) : [];
+  let scheduleSummary = asText(firstValue(payload.scheduleSummary, payload.schedule_summary, payload.classSchedule, payload.scheduleLabel, typeof payload.schedule === 'string' ? payload.schedule : undefined));
+  const rawSessionDates = firstValue(payload.sessionDates, payload.session_dates, payload.sessions, payload.starts);
+  const sessionDates = Array.isArray(rawSessionDates) ? rawSessionDates.map(item => asText(firstValue(asRecord(item).date, asRecord(item).startsAt, asRecord(item).startDate, item))).filter(Boolean) : asText(payload.starts) ? [asText(payload.starts)] : [];
   const rawAgreements = firstValue(payload.agreementsAccepted, payload.agreements_accepted, payload.policiesAgreed, payload.policies_agreed);
   const agreementRecord = asRecord(rawAgreements);
   const agreementsAccepted = Array.isArray(rawAgreements) ? rawAgreements.map(item => asText(firstValue(asRecord(item).label, asRecord(item).name, item))).filter(Boolean)
@@ -360,7 +376,8 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     payload.paymentPlan, payload.paymentOption, payload.paymentScheduleLabel, payload.installmentPlan,
     quote.paymentPlan, quote.paymentOption,
   ));
-  const scheduleCandidates = [payload.paymentSchedule, payload.payment_schedule, payload.schedule, payload.installments, payload.payments, quote.schedule, payload.paymentDates, payload.stages, payload.tranches, payload.scheduleLines];
+  const quoteScheduleLines = quoteLinesAreSchedule ? quote.lines : undefined;
+  const scheduleCandidates = [payload.paymentSchedule, payload.payment_schedule, payload.schedule, payload.installments, payload.payments, quote.schedule, quoteScheduleLines, payload.paymentDates, payload.stages, payload.tranches, payload.scheduleLines];
   let explicitSchedule = scheduleCandidates.map(normalizePaymentSchedule).reduce((best, candidate) => {
     const score = (schedule: PaymentScheduleItem[]) => schedule.length * 100 + schedule.filter((line) => line.due !== '—').length * 20;
     return score(candidate) > score(best) ? candidate : best;
@@ -395,6 +412,12 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     const isFullPayment = /full payment|one[- ]time|100\s*%|pay in full|lump sum/.test(planKeywords);
     if (isFullPayment) {
       paymentSchedule = [{ stageNumber:1,label:'100% full payment',amount:total,due:'at enrollment',stage:'Full payment',dueDate:'at enrollment',share:'100%',gross:0,discount:0,amountDue:total,ifLateAmount:0 }];
+    } else if (/two halves|two payments|2 payments|50\s*%\s*(?:and|then|,)\s*50\s*%/.test(planKeywords)) {
+      const half = Math.round(total / 2 * 100) / 100;
+      paymentSchedule = [
+        { stageNumber:1,label:'50% first half',amount:half,due:'at enrollment',stage:'50% first half',dueDate:'at enrollment',share:'50%',gross:0,discount:0,amountDue:half,ifLateAmount:0 },
+        { stageNumber:2,label:'50% second half',amount:Math.round((total-half)*100)/100,due:'Second payment',stage:'50% second half',dueDate:'Second payment',share:'50%',gross:0,discount:0,amountDue:Math.round((total-half)*100)/100,ifLateAmount:0 },
+      ];
     } else {
       const down = Math.round(total * 0.5 * 100) / 100;
       const mid = Math.round(total * 0.3 * 100) / 100;
@@ -429,8 +452,9 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   const savingsAmount = declaredSavings && declaredSavings > 0 ? declaredSavings : discounts;
   const savingsLabel = savingsAmount > 0 ? `You save ₱${savingsAmount.toLocaleString()}` : '';
 
+  const normalizedEnrollmentKeys = new Set(['grosssubtotal', 'gross_subtotal', 'discountamount', 'discount_amount', 'discountlabel', 'discount_label', 'totalpayable', 'total_payable', 'rate', 'courses', 'starts', 'learningmode', 'studentemail', 'student_email']);
   const extraFields = Object.entries(payload)
-    .filter(([key, value]) => !MAPPED_KEYS.has(key.toLowerCase()) && ['string', 'number', 'boolean'].includes(typeof value) && String(value).trim() !== '' && String(value).trim() !== '—')
+    .filter(([key, value]) => !MAPPED_KEYS.has(key.toLowerCase()) && (!(isCsdaTerm2027 || isHomeschoolAds) || !normalizedEnrollmentKeys.has(key.toLowerCase())) && ['string', 'number', 'boolean'].includes(typeof value) && String(value).trim() !== '' && String(value).trim() !== '—')
     .map(([key, value]) => ({ key, label: titleCase(key), value: value as string | number | boolean }));
 
   return {
