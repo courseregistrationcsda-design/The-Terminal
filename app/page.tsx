@@ -47,6 +47,7 @@ function HomeWorkspace(){const [tab,setTab]=useState('all'),[settingsSection,set
    const raw=await response.text();
    let data:any;
    try{data=JSON.parse(raw)}catch{data=null}
+   if(data?.insertError){setSyncStatusText(`Scanned ${data.scannedCount||0} · Matched ${data.matchedCount||0} · +${data.syncedCount||0} new · Error: ${data.insertError}`);throw new Error(`insertError:${data.insertError}`)}
    if(!response.ok||data?.ok===false)throw new Error(data?.error||raw.slice(0,140)||`HTTP ${response.status}`);
    return data||{};
   };
@@ -66,13 +67,13 @@ function HomeWorkspace(){const [tab,setTab]=useState('all'),[settingsSection,set
     if(requestVersion===threadRequestVersion.current){
      setEmailThread(normalizeThreadRows(Array.isArray(threadResult.emails)?threadResult.emails:[]));
      setThreadLoadError('');
-     setSyncStatusText(`Scanned ${result.scannedCount||0} · Matched ${result.matchedCount||0} · +${result.syncedCount||0} saved`);
+     setSyncStatusText(`Scanned ${result.scannedCount||0} · Matched ${result.matchedCount||0} · +${result.syncedCount||0} new${result.alreadySavedCount>0?` (${result.alreadySavedCount} already in thread)`:''}${result.matchedDetails?.[0]?.sender?` · ${result.matchedDetails[0].sender}`:''}`);
     }
    }
   }catch(error){
    console.warn('Unable to refresh email thread:',error);
    if(threadQueryFailed&&requestVersion===threadRequestVersion.current)setThreadLoadError(error instanceof Error?error.message:String(error));
-   if(submissionId&&requestVersion===threadRequestVersion.current)setSyncStatusText(`Error: ${error instanceof Error?error.message:String(error)}`);
+   if(submissionId&&requestVersion===threadRequestVersion.current&&!String(error instanceof Error?error.message:error).includes('insertError'))setSyncStatusText(`Error: ${error instanceof Error?error.message:String(error)}`);
   }finally{if(submissionId&&requestVersion===threadRequestVersion.current)setIsSyncingThread(false)}
  }
  async function openEmailComposer(){if(!selected)return;const details=parseSubmissionDetails(selected);let threadMessages=threadSubmissionId===String(selected.id)?emailThread:[];if(!threadMessages.length){try{const params=new URLSearchParams({submissionId:String(selected.id)});if(details.parentEmail)params.set('clientEmail',details.parentEmail);const response=await fetch(`/api/sync-emails?${params.toString()}`);const result=await response.json().catch(()=>({}));if(response.ok&&Array.isArray(result.emails)){threadMessages=normalizeThreadRows(result.emails);setEmailThread(threadMessages);setThreadSubmissionId(String(selected.id))}}catch{}}const latestMessage=threadMessages[threadMessages.length-1];const latestMessageWithId=[...threadMessages].reverse().find(message=>message.message_id);const baseSubject=latestMessage?.subject?latestMessage.subject.replace(/^Re:\s*/i,''):`${details.referenceId?`[Ref ${details.referenceId}] `:''}${selectedAppName} Enrollment — ${details.studentName||'Student'} (${details.referenceId||'Reference'})`;setEmailTo(details.parentEmail||'');setEmailInReplyTo(latestMessageWithId?.message_id||'');setEmailSubject(latestMessage?`Re: ${baseSubject}`:baseSubject);setEmailBody(`Hello ${details.parentName||'Parent/Guardian'},\n\nThank you for enrolling ${details.studentName||'your student'} in ${selectedAppName} (Reference: ${details.referenceId||'—'}).\n\nBest regards,\nCSDA Registrar Team\nCordillera School of Digital Arts, Inc.`);setEmailError('');setEmailComposeOpen(true)}

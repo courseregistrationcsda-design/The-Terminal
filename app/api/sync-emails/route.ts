@@ -179,6 +179,9 @@ async function syncEmails(request: Request) {
   let syncedCount = 0;
   let scannedCount = 0;
   let matchedCount = 0;
+  let alreadySavedCount = 0;
+  let lastError = '';
+  const matchedDetails: Array<{ sender: string; subject: string; status: 'saved' | 'already_saved' | 'skipped' }> = [];
   const newInboundReplies: Array<{ submissionId: string; senderEmail: string; subject: string }> = [];
   const sampleSenders = new Set<string>();
   try {
@@ -256,29 +259,39 @@ async function syncEmails(request: Request) {
       const externalSenderEmail = matched.senderEmail || externalSenders[0];
       const sentAtIso = msg.envelope.date instanceof Date && !Number.isNaN(msg.envelope.date.getTime())
         ? msg.envelope.date.toISOString() : new Date().toISOString();
-      const messageId = String(msg.envelope.messageId || `${submission.id}-${externalSenderEmail}-${createHash('sha256').update(rawSource).digest('hex')}`).trim();
+      const rawMsgId = (msg.envelope?.messageId || '').trim();
+      const uniqueMessageId = rawMsgId ? `in:${rawMsgId}` : `in:${submission.id}:${externalSenderEmail}:${sentAtIso}`;
       const { data: existing, error: lookupError } = await supabase.from('submission_emails')
-        .select('id').eq('message_id', messageId).maybeSingle();
+        .select('id').eq('message_id', uniqueMessageId).maybeSingle();
       if (lookupError) throw new Error(lookupError.message);
-      if (existing) continue;
+      if (existing) {
+        alreadySavedCount += 1;
+        matchedDetails.push({ sender: externalSenderEmail, subject, status: 'already_saved' });
+        continue;
+      }
 
-      const body = cleanReplyBody(rawSource);
+      const cleanBody = cleanReplyBody(rawSource);
       const { error: insertError } = await supabase.from('submission_emails').insert({
         submission_id: submission.id,
         direction: 'inbound',
         sender_email: externalSenderEmail,
         recipient_email: imapUser.toLowerCase(),
         subject,
-        body,
-        message_id: messageId,
+        body: cleanBody,
+        message_id: uniqueMessageId,
         sent_at: sentAtIso,
       });
-      if (insertError) return NextResponse.json({ ok: false, error: insertError.message }, { status: 200 });
+      if (insertError) {
+        lastError = insertError.message;
+        matchedDetails.push({ sender: externalSenderEmail, subject, status: 'skipped' });
+        return NextResponse.json({ ok: false, error: insertError.message, insertError: insertError.message, scannedCount, matchedCount, syncedCount, alreadySavedCount, matchedDetails }, { status: 200 });
+      }
       syncedCount += 1;
+      matchedDetails.push({ sender: externalSenderEmail, subject, status: 'saved' });
       newInboundReplies.push({ submissionId: String(submission.id), senderEmail: externalSenderEmail, subject });
     }
 
-    return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, sampleSenders: [...sampleSenders].slice(0, 5), newInboundReplies });
+    return NextResponse.json({ ok: true, scannedCount, matchedCount, syncedCount, alreadySavedCount, matchedDetails, lastError, sampleSenders: [...sampleSenders].slice(0, 5), newInboundReplies });
   } catch (err: any) {
     console.error('Gmail IMAP sync failed:', err);
     const detail = getErrorDetail(err);
