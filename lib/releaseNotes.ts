@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.6.0',
-  summary: 'Added WebP email image attachments, call-before-pay verification and provisional promo holds, fixed workspace header alignment, and added a version badge.'
+  version: '2.7.0',
+  summary: 'Added email & archived submission deletion with confirmation popups (protecting confirmed payments) and email-verified full .zip backup in Settings.'
 };

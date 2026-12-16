@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 const PUBLIC_PATHS = new Set([
   '/login', '/api/login', '/api/logout', '/api/catch', '/api/version',
-  '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico',
+  '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico', '/api/export-zip/download',
 ]);
 
 async function hasValidSession(request: NextRequest): Promise<boolean> {
