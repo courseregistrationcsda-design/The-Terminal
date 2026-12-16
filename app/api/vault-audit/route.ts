@@ -31,9 +31,30 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
-  if (!request.headers.get('content-type')?.toLowerCase().includes('multipart/form-data')) {
-    return responseError('multipart/form-data is required.', 400);
+  const contentType = request.headers.get('content-type')?.toLowerCase() || '';
+  if (contentType.includes('application/json')) {
+    let payload: any;
+    try { payload = await request.json(); } catch { return responseError('Invalid JSON request.', 400); }
+    const submission_id = typeof payload.submission_id === 'string' ? payload.submission_id.trim() : '';
+    const reference_id = typeof payload.reference_id === 'string' ? payload.reference_id.trim() : '';
+    const registrar_name = typeof payload.registrar_name === 'string' ? payload.registrar_name.trim() : '';
+    const selfie_path = typeof payload.selfie_path === 'string' ? payload.selfie_path.trim() : '';
+    const selfie_url = typeof payload.selfie_url === 'string' ? payload.selfie_url.trim() : '';
+    if (!submission_id || !reference_id || registrar_name.length < 2 || !selfie_path || !selfie_url) return responseError('submission_id, reference_id, registrar_name, selfie_path, and selfie_url are required.', 400);
+    const action_type = typeof payload.action_type === 'string' && payload.action_type ? payload.action_type : 'VAULT_OPEN_SESSION';
+    const accessed_at = new Date().toISOString();
+    const user_agent = request.headers.get('user-agent') || '';
+    const { data: insertedRow, error: insertError } = await supabase.from('submission_vault_audits').insert({ submission_id, reference_id, registrar_name, action_type, selfie_path, selfie_url, user_agent, accessed_at }).select('*').single();
+    if (insertError || !insertedRow) return responseError('Unable to save permanent registrar access log.', 500);
+    const auditLine = `[${accessed_at.slice(0, 16).replace('T', ' ')}] VAULT ACCESS (SESSION): Opened by ${registrar_name} [15m Verified Session]`;
+    const { data: submission, error: readError } = await supabase.from('submissions').select('registrar_notes').eq('id', submission_id).maybeSingle();
+    if (readError) return responseError('Access was logged, but the security note could not be loaded.', 500);
+    const existingNotes = typeof submission?.registrar_notes === 'string' ? submission.registrar_notes.trim() : '';
+    const { error: noteError } = await supabase.from('submissions').update({ registrar_notes: existingNotes ? `${existingNotes}\n${auditLine}` : auditLine }).eq('id', submission_id);
+    if (noteError) return responseError('Access was logged, but the security note could not be saved.', 500);
+    return NextResponse.json({ audit: insertedRow }, { status: 201 });
   }
+  if (!contentType.includes('multipart/form-data')) return responseError('multipart/form-data or application/json is required.', 400);
   let form: FormData;
   try { form = await request.formData(); }
   catch { return responseError('Invalid multipart request.', 400); }

@@ -31,13 +31,15 @@ type PaymentsLedgerProps = {
   netTotal: number;
   recipientEmail: string;
   originalSchedule: ScheduleTranche[];
+  callVerified: boolean;
+  promoHoldActive: boolean;
   onPaymentRecorded?: () => void | Promise<void>;
   onScheduleUpdated?: (latestSchedule: ScheduleVersion | null) => void;
 };
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, recipientEmail, originalSchedule, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
+export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, recipientEmail, originalSchedule, callVerified, promoHoldActive, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [latestSchedule, setLatestSchedule] = useState<ScheduleVersion | null>(null);
   const [previewSchedule, setPreviewSchedule] = useState<ScheduleTranche[]>([]);
@@ -134,6 +136,8 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   function handleOpenConfirmModal(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    if (promoHoldActive) { setError('Payment entry is on hold until the conditional promo is verified or reverted.'); return; }
+    if (!callVerified) { setError('Verify the enrollment by phone before recording a payment.'); return; }
     setError('');
     if (!paymentDate || !method.trim() || !orReference.trim() || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       setError('Enter a valid date, method, OR / Reference #, and amount greater than zero.');
@@ -149,6 +153,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
   async function confirmPermanentRecord() {
     if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    if (promoHoldActive || !callVerified) { setConfirmOpen(false); setError(promoHoldActive ? 'Payment entry is on hold until the conditional promo is resolved.' : 'Verify the enrollment by phone before recording a payment.'); return; }
     if (registrarName.trim().length < 2 || saving) return;
     setSaving(true);
     setError('');
@@ -239,6 +244,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
     <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-white px-4 py-3 text-xs"><span>Total received <strong className="tabular-nums">{money(totalReceived)}</strong></span><span className="rounded-md bg-amber-50 px-3 py-2 font-bold text-zinc-900">Balance still due · {money(balance)}</span></div>
     {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="hidden rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold md:inline-flex">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
 
+    {(!callVerified || promoHoldActive) && <div className="mx-3 mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-950">{promoHoldActive ? 'Pending Promo Verification — payment entry is on hold.' : 'Call-Before-Pay: verify the enrollment by phone before recording payment.'}</div>}
     <div className="payment-entry-form hidden border-t bg-zinc-50 p-3 print:hidden md:block">
       <form onSubmit={handleOpenConfirmModal} className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
         <label className="text-[10px] font-medium text-zinc-600">Date<input required type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
@@ -246,7 +252,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
         <label className="text-[10px] font-medium text-zinc-600">OR / Reference #<input required value={orReference} onChange={(event) => setOrReference(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <label className="text-[10px] font-medium text-zinc-600">Amount ₱<input required min="0.01" step="0.01" type="number" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <div className="flex min-w-0 flex-col justify-end gap-1 text-[10px] font-medium text-zinc-600"><label htmlFor={`receipt-${submissionId}`} className="cursor-pointer">Attach Deposit Slip</label><input id={`receipt-${submissionId}`} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void handleReceiptChange(event.target.files?.[0])} className="w-full min-w-0 text-[10px] file:mr-2 file:rounded-md file:border-0 file:bg-white file:px-2 file:py-2 file:text-[10px] file:font-semibold" />{receiptFile && <div className="flex min-w-0 items-center gap-2 rounded-md border bg-white p-1.5"><span className="truncate" title={receiptFile.name}>{receiptFile.name} · {(receiptFile.size / 1024).toFixed(0)} KB WebP</span><button type="button" onClick={() => setReceiptFile(null)} aria-label="Clear deposit slip" className="ml-auto shrink-0 rounded px-1.5 text-sm text-zinc-600 hover:bg-zinc-100">×</button></div>}</div>
-        <button type="submit" className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold">+ Record Payment · Add</button>
+        <button type="submit" disabled={!callVerified || promoHoldActive} className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">+ Record Payment · Add</button>
       </form>
       {error && <div role="alert" className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     </div>

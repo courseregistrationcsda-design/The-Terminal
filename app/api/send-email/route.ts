@@ -21,9 +21,10 @@ function collectMessageIds(value: unknown): string[] {
   return values.map(normalizeMessageId).filter(Boolean);
 }
 
-function emailHtml(body: string): string {
+function emailHtml(body: string, imageUrls: string[] = []): string {
   const paragraphs = body.split(/\n\s*\n/).map((paragraph) => `<p style=\"margin:0 0 16px;\">${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`).join('');
-  return `<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.6; color: #18181B;\">${paragraphs}<p style=\"margin:24px 0 0; color:#52525B;\">${FOOTER}</p></div>`;
+  const images = imageUrls.map((url) => `<p><img src=\"${escapeHtml(url)}\" alt=\"Attachment\" style=\"max-width:100%;border-radius:8px;margin-top:12px;\" /></p>`).join('');
+  return `<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.6; color: #18181B;\">${paragraphs}${images}<p style=\"margin:24px 0 0; color:#52525B;\">${FOOTER}</p></div>`;
 }
 
 export async function POST(request: NextRequest) {
@@ -42,6 +43,12 @@ export async function POST(request: NextRequest) {
   const to = typeof payload.to === 'string' ? payload.to.trim() : '';
   let subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
   const body = typeof payload.body === 'string' ? payload.body.trim() : '';
+  const requestedImageUrls = Array.isArray(payload.imageUrls) ? payload.imageUrls : Array.isArray(payload.attachments) ? payload.attachments : [];
+  const imageUrls = requestedImageUrls.slice(0, 8).filter((value): value is string => {
+    if (typeof value !== 'string') return false;
+    try { const url = new URL(value); return url.protocol === 'https:' && /\.webp$/i.test(url.pathname); } catch { return false; }
+  });
+  const storedBody = imageUrls.length ? `${body}${String.fromCharCode(10)}${String.fromCharCode(10)}[Image attachments]${String.fromCharCode(10)}${imageUrls.join(String.fromCharCode(10))}` : body;
   const replyTo = 'courseregistration.csda@gmail.com';
   const appName = typeof payload.appName === 'string' ? payload.appName.trim() : '';
   const requestedInReplyTo = typeof payload.in_reply_to === 'string' ? payload.in_reply_to.trim() : typeof payload.inReplyTo === 'string' ? payload.inReplyTo.trim() : '';
@@ -84,7 +91,7 @@ export async function POST(request: NextRequest) {
       sender_email: senderEmail,
       recipient_email: to,
       subject,
-      body,
+      body: storedBody,
       message_id: messageId,
       sent_at: new Date().toISOString(),
     });
@@ -162,7 +169,7 @@ export async function POST(request: NextRequest) {
         to,
         subject,
         text: body,
-        html: emailHtml(body),
+        html: emailHtml(body, imageUrls),
         ...replyHeaders,
         ...threadingHeaders,
         headers: {
@@ -195,6 +202,7 @@ export async function POST(request: NextRequest) {
           to: [to],
           subject,
           text: body,
+          html: emailHtml(body, imageUrls),
           reply_to: replyTo,
           ...(targetInReplyTo ? { headers: { 'In-Reply-To': targetInReplyTo, References: targetReferences } } : {}),
         }),

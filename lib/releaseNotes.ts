@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.5.0',
-  summary: 'Restored production registrar login security, protected internal APIs & enabled initial enrollment email thread seeding.',
+  version: '2.7.3',
+  summary: 'Added 15-minute registrar vault unlock window with per-student audit logging and manual Lock Vault button.'
 };
