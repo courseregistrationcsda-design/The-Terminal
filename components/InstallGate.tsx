@@ -12,6 +12,7 @@ type NavigatorWithStandalone = Navigator & { standalone?: boolean };
 export default function InstallGate({ children }: { children: ReactNode }) {
   const [isStandalone, setIsStandalone] = useState<boolean | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installFeedback, setInstallFeedback] = useState('');
 
   useEffect(() => {
     const standalone =
@@ -42,10 +43,15 @@ export default function InstallGate({ children }: { children: ReactNode }) {
   if (isStandalone) return <>{children}</>;
 
   const install = async () => {
-    if (!deferredPrompt) return;
+    if (!deferredPrompt) {
+      setInstallFeedback(/iPad|iPhone|iPod/.test(navigator.userAgent)
+        ? "Tap Safari's Share icon (⎋) → Add to Home Screen, then open The Terminal."
+        : 'In Safari: File → Add to Dock (or use your browser\'s Install icon in the address bar).');
+      return;
+    }
     await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
-    if (choice.outcome !== 'accepted') setDeferredPrompt(null);
+    await deferredPrompt.userChoice;
+    setDeferredPrompt(null);
   };
 
   return (
@@ -57,21 +63,10 @@ export default function InstallGate({ children }: { children: ReactNode }) {
         <p className="install-gate-subtitle">
           This internal registrar workspace must be installed on your device before use.
         </p>
-        {deferredPrompt && (
-          <button type="button" className="tactile-btn install-gate-install-button" onClick={install}>
-            Install The Terminal
-          </button>
-        )}
-        <div className="install-gate-instructions">
-          <section>
-            <h2>iPhone / iPad (Safari)</h2>
-            <p>Tap the Share icon (⎋) ➔ select Add to Home Screen ➔ open The Terminal from your Home Screen.</p>
-          </section>
-          <section>
-            <h2>Desktop / Android (Chrome or Edge)</h2>
-            <p>Click the Install icon in the address bar (or browser menu ➔ Install The Terminal) and launch the installed app.</p>
-          </section>
-        </div>
+        <button type="button" className="tactile-btn install-gate-install-button" onClick={install}>
+          Install The Terminal
+        </button>
+        {installFeedback && <p className="install-gate-feedback" role="status">{installFeedback}</p>}
       </section>
       <footer className="login-copyright">Cordillera School of Digital Arts, Inc. All Rights Reserved 2027.</footer>
       <div className="mobile-landscape-guard" role="status" aria-live="polite">

@@ -461,3 +461,64 @@
     display: flex !important;
   }
 }
+
+/* Per-app palette tokens are supplied by app/page.tsx and the app theme resolver. */
+.brand-primary-cta {
+  background-color: var(--brand-primary) !important;
+  border-color: var(--brand-primary) !important;
+  color: var(--brand-contrast-text, #ffffff) !important;
+}
+
+.brand-primary-cta:hover:not(:disabled) {
+  background-color: var(--brand-primary) !important;
+  filter: brightness(0.94);
+}
+
+.brand-workspace .tactile-btn:focus-visible,
+.brand-workspace .tactile-pill:focus-visible,
+.brand-workspace .tactile-nav-item:focus-visible {
+  outline-color: var(--brand-primary, #2563eb);
+}
+
+.brand-kpi-card {
+  box-shadow: inset 0 3px 0 var(--brand-primary, #2563eb);
+}
+
+.brand-count-badge {
+  background-color: var(--brand-tint, #eff6ff);
+  color: var(--brand-badge-text, #1d4ed8);
+}
+
+.app-brand-badge {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 18%, transparent);
+  border-radius: 9999px;
+  background-color: var(--brand-tint);
+  padding: 3px 9px;
+  color: var(--brand-badge-text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.brand-active-indicator {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background-color: var(--brand-primary, #2563eb);
+}
+
+.brand-kpi-card > div:first-child > span:last-child {
+  color: var(--brand-secondary, #18181b);
+}
+
+.install-gate-feedback {
+  margin: 12px 0 0;
+  color: #52525b;
+  font-size: 12px;
+  line-height: 1.45;
+}
