@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { recalculateRemainingSchedule, type ScheduleTranche } from '@/lib/scheduleCascade';
 
 type PaymentRow = {
   id: string;
@@ -11,6 +12,15 @@ type PaymentRow = {
   confirmed_by: string;
   receipt_url?: string | null;
   notes?: string;
+  confirmed_at?: string;
+};
+
+type ScheduleVersion = {
+  submission_id: string;
+  version_number: number;
+  version_label: string;
+  schedule_snapshot: ScheduleTranche[];
+  [key: string]: unknown;
 };
 
 type PaymentsLedgerProps = {
@@ -19,13 +29,17 @@ type PaymentsLedgerProps = {
   appId: string;
   studentName: string;
   netTotal: number;
+  originalSchedule: ScheduleTranche[];
   onPaymentRecorded?: () => void | Promise<void>;
+  onScheduleUpdated?: (latestSchedule: ScheduleVersion | null) => void;
 };
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, onPaymentRecorded }: PaymentsLedgerProps) {
+export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, originalSchedule, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [latestSchedule, setLatestSchedule] = useState<ScheduleVersion | null>(null);
+  const [previewSchedule, setPreviewSchedule] = useState<ScheduleTranche[]>([]);
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [method, setMethod] = useState('Cash');
   const [orReference, setOrReference] = useState('');
@@ -38,9 +52,15 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const scheduleUpdatedRef = useRef(onScheduleUpdated);
+  scheduleUpdatedRef.current = onScheduleUpdated;
 
   const totalReceived = useMemo(() => payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0), [payments]);
   const balance = Math.max(0, netTotal - totalReceived);
+  const previewPaidTotal = totalReceived + (Number(amount) || 0);
+  const previewBalanceDue = Math.max(0, Math.round((netTotal - previewPaidTotal) * 100) / 100);
+  const previewUnpaidSum = previewSchedule.filter((stage) => stage.status === 'UNPAID').reduce((sum, stage) => sum + (Number(stage.amountDue) || 0), 0);
+  const previewMatchesBalance = Math.abs(Math.round(previewUnpaidSum * 100) / 100 - previewBalanceDue) < 0.005;
 
   const refreshPayments = useCallback(async () => {
     setLoading(true);
@@ -48,7 +68,11 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       const response = await fetch(`/api/payments?submissionId=${encodeURIComponent(submissionId)}`);
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to load payment records.');
-      setPayments(Array.isArray(result.payments) ? result.payments : []);
+      const nextPayments = Array.isArray(result.payments) ? result.payments as PaymentRow[] : [];
+      setPayments(nextPayments);
+      const version = result.latestSchedule && typeof result.latestSchedule === 'object' ? result.latestSchedule as ScheduleVersion : null;
+      setLatestSchedule(version);
+      scheduleUpdatedRef.current?.(version);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load payment records.');
     } finally {
@@ -112,6 +136,11 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       setError('Enter a valid date, method, OR / Reference #, and amount greater than zero.');
       return;
     }
+    const confirmed = [...payments].sort((left, right) => (left.confirmed_at || '').localeCompare(right.confirmed_at || ''));
+    const sourceSchedule = latestSchedule?.schedule_snapshot?.length ? latestSchedule.schedule_snapshot : originalSchedule;
+    const baseSchedule = sourceSchedule.length ? sourceSchedule : [{ stageNumber: 1, stage: 'Payment 1', dueDate: 'Due date to be confirmed', share: '100%', amountDue: netTotal, status: 'UNPAID' as const }];
+    const pendingPayment: PaymentRow = { id: 'pending', payment_date: paymentDate, confirmed_at: new Date().toISOString(), method, or_reference: orReference.trim(), amount: Number(amount), confirmed_by: registrarName.trim() || 'Pending confirmation' };
+    setPreviewSchedule(recalculateRemainingSchedule(baseSchedule, [...confirmed, pendingPayment], netTotal));
     setConfirmOpen(true);
   }
 
@@ -129,11 +158,17 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
     body.set('or_reference', orReference.trim());
     body.set('amount', String(Number(amount)));
     body.set('confirmed_by', registrarName.trim());
+    body.set('net_total', String(netTotal));
+    body.set('originalSchedule', JSON.stringify(originalSchedule));
+    body.set('revisedSchedule', JSON.stringify(previewSchedule));
     if (receiptFile) body.set('receipt', receiptFile, 'deposit-slip.webp');
     try {
       const response = await fetch('/api/payments', { method: 'POST', body });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || (response.status === 409 ? 'Duplicate OR / Bank Reference #.' : 'Unable to record payment.'));
+      const updatedVersion = result.latestSchedule && typeof result.latestSchedule === 'object' ? result.latestSchedule as ScheduleVersion : null;
+      setLatestSchedule(updatedVersion);
+      scheduleUpdatedRef.current?.(updatedVersion);
       await refreshPayments();
       setConfirmOpen(false);
       setPaymentDate(new Date().toISOString().slice(0, 10));
@@ -189,9 +224,10 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
         <h2 id="payment-confirm-title" className="text-lg font-bold text-zinc-900">Confirm Permanent Payment &amp; Registrar Attribution</h2>
         <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm"><div><dt className="text-xs text-zinc-500">Student / Ref ID</dt><dd className="font-semibold">{studentName || 'Student'} · {referenceId}</dd></div><div><dt className="text-xs text-zinc-500">Date</dt><dd className="font-semibold">{paymentDate}</dd></div><div><dt className="text-xs text-zinc-500">Method</dt><dd className="font-semibold">{method}</dd></div><div><dt className="text-xs text-zinc-500">OR / Reference #</dt><dd className="break-all font-semibold">{orReference}</dd></div><div><dt className="text-xs text-zinc-500">Amount</dt><dd className="font-bold">{money(Number(amount) || 0)}</dd></div><div><dt className="text-xs text-zinc-500">Deposit Slip Attached</dt><dd className="font-semibold">{receiptFile ? 'Yes' : 'No'}</dd></div></dl>
         <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-950">PERMANENT RECORD RULE: Once confirmed, this payment entry, deposit slip, and your registrar name will be permanently locked in the database and CANNOT be edited or deleted.</p>
+        <section className="mt-4 rounded-xl border border-zinc-200 p-3" aria-label="Updated payment schedule preview"><h3 className="text-sm font-bold">Updated Payment Schedule Preview <span className="font-medium text-zinc-600">(Net Total Locked at {money(netTotal)})</span></h3><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[470px] text-left text-xs"><thead className="bg-zinc-50 text-[10px] uppercase text-zinc-500"><tr><th className="p-2">Stage</th><th className="p-2">Due Date</th><th className="p-2 text-right">Amount ₱</th><th className="p-2">State</th></tr></thead><tbody>{previewSchedule.map((stage, index) => <tr key={`${stage.stageNumber}-${index}`} className="border-t"><td className="p-2 font-medium">{stage.stage}</td><td className="p-2">{stage.status === 'UNPAID' ? <input aria-label={`${stage.stage} due date`} value={stage.dueDate} onChange={(event) => setPreviewSchedule(current => current.map((item, rowIndex) => rowIndex === index ? { ...item, dueDate: event.target.value } : item))} className="w-32 rounded border border-zinc-300 px-2 py-1" /> : stage.paidDate || stage.dueDate}</td><td className="p-2 text-right tabular-nums">{stage.status === 'UNPAID' ? <input aria-label={`${stage.stage} amount`} type="number" min="0" step="0.01" value={stage.amountDue} onChange={(event) => setPreviewSchedule(current => current.map((item, rowIndex) => rowIndex === index ? { ...item, amountDue: Number(event.target.value) || 0 } : item))} className="w-28 rounded border border-zinc-300 px-2 py-1 text-right" /> : <strong>{money(Number(stage.paidAmount ?? stage.amountDue) || 0)}</strong>}</td><td className="p-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${stage.status === 'PAID' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{stage.status === 'PAID' ? `PAID${stage.orReference ? ` · ${stage.orReference}` : ''}` : 'UNPAID'}</span></td></tr>)}</tbody></table></div><div role="status" className={`mt-2 rounded-md px-2.5 py-2 text-xs font-semibold ${previewMatchesBalance ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>{previewMatchesBalance ? `✓ Remaining Unpaid Sum ${money(previewUnpaidSum)} === Balance Due ${money(previewBalanceDue)}` : `Adjust unpaid amounts so their total equals Balance Due ${money(previewBalanceDue)} (currently ${money(previewUnpaidSum)}).`}</div></section>
         <fieldset className="mt-4"><legend className="text-sm font-semibold">Confirming Registrar Name</legend><div className="mt-2 flex flex-wrap gap-2">{['Noelle Quitos', 'Jofel Valencia'].map((name) => <button key={name} type="button" onClick={() => setRegistrarName(name)} className={`rounded-full border px-3 py-1.5 text-xs font-medium ${registrarName === name ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-zinc-300 bg-white text-zinc-700'}`}>{name}</button>)}</div><label className="mt-3 block text-xs text-zinc-600">Enter or confirm registrar name<input autoFocus value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} minLength={2} className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900" /></label></fieldset>
         {error && <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
-        <div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" disabled={saving} onClick={() => setConfirmOpen(false)} className="rounded-lg border border-zinc-300 px-4 py-2.5 text-xs font-semibold text-zinc-700">Cancel / Deny</button><button type="button" disabled={saving || registrarName.trim().length < 2} onClick={() => void confirmPermanentRecord()} className="rounded-lg bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{saving ? 'Recording…' : 'Confirm Permanent Record'}</button></div>
+        <div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" disabled={saving} onClick={() => setConfirmOpen(false)} className="rounded-lg border border-zinc-300 px-4 py-2.5 text-xs font-semibold text-zinc-700">Cancel / Deny</button><button type="button" disabled={saving || registrarName.trim().length < 2 || !previewMatchesBalance} onClick={() => void confirmPermanentRecord()} className="rounded-lg bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{saving ? 'Recording…' : 'Confirm Permanent Record'}</button></div>
       </section>
     </div>}
 
