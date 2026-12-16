@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.7.3',
-  summary: 'Added 15-minute registrar vault unlock window with per-student audit logging and manual Lock Vault button.'
+  version: '2.7.5',
+  summary: 'Moved version into Profile dropdown, locked title header position, removed Recent Submissions drag highlight, and cleaned Enrollment Report CSDA logo edges.'
 };
