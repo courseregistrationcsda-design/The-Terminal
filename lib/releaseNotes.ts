@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.5.2',
-  summary: 'Combined Settings & Logout into top-right Profile menu with fullscreen toggle, made Terminal logo toggle the sidebar, and refined Registrar workspace subtitle.'
+  version: '2.6.0',
+  summary: 'Added WebP email image attachments, call-before-pay verification and provisional promo holds, fixed workspace header alignment, and added a version badge.'
 };
