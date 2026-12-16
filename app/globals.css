@@ -1,2 +1,206 @@
 @tailwind base;@tailwind components;@tailwind utilities;
 :root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}.scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:10px}
+
+/* ========================================================================
+   THE TERMINAL — TACTILE PRESSED-DOWN, RIPPLE (+15%) & SELECTED HIGHLIGHTS
+   Scoped strictly to Tablet Landscape & Desktop (min-width: 768px)
+   ======================================================================== */
+@media (min-width: 768px) {
+  :root {
+    --tactile-ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --tactile-duration: 280ms;
+    --ripple-duration: 560ms;
+  }
+
+  .tactile-btn,
+  .tactile-trigger,
+  .tactile-nav-item,
+  .tactile-pill,
+  .tactile-check {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      transform var(--tactile-duration) var(--tactile-ease),
+      box-shadow var(--tactile-duration) var(--tactile-ease),
+      background-color 200ms ease,
+      border-color 200ms ease,
+      color 200ms ease;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  .tactile-btn,
+  .tactile-pill {
+    box-shadow: 0 5px 12px -2px rgba(0, 0, 0, 0.14), 0 2px 0 rgba(0, 0, 0, 0.1);
+  }
+
+  .tactile-row {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    box-shadow: none !important;
+    transition: background-color 180ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .tactile-row:hover {
+    background-color: #f9fafb;
+  }
+
+  /* Hover: Evident +15% tactile depression (settles down instead of popping up) */
+  @media (hover: hover) and (pointer: fine) {
+    .tactile-btn:hover:not(:disabled),
+    .tactile-trigger:hover:not(:disabled),
+    .tactile-nav-item:hover:not(:disabled),
+    .tactile-pill:hover:not(:disabled),
+    .tactile-check:hover:not(:disabled) {
+      transform: translate3d(0, 2px, 0) scale(0.985);
+    }
+
+    .tactile-btn:hover:not(:disabled),
+    .tactile-pill:hover:not(:disabled) {
+      box-shadow: 0 2px 6px -1px rgba(0, 0, 0, 0.12), 0 1px 0 rgba(0, 0, 0, 0.08);
+    }
+  }
+
+  /* Active Pointer Tap OR Keyboard Press (.is-key-pressed): Deep +15% switch press */
+  .tactile-btn:active:not(:disabled),
+  .tactile-trigger:active:not(:disabled),
+  .tactile-nav-item:active:not(:disabled),
+  .tactile-pill:active:not(:disabled),
+  .tactile-check:active:not(:disabled),
+  .tactile-btn.is-key-pressed:not(:disabled),
+  .tactile-trigger.is-key-pressed:not(:disabled),
+  .tactile-nav-item.is-key-pressed:not(:disabled),
+  .tactile-pill.is-key-pressed:not(:disabled),
+  .tactile-check.is-key-pressed:not(:disabled) {
+    transform: translate3d(0, 3.5px, 0) scale(0.962);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    transition-duration: 110ms;
+  }
+
+  /* Selected / Active Highlight — Raised White Sidebar Pill */
+  .tactile-nav-item.is-selected,
+  .tactile-nav-item[aria-current="page"] {
+    background-color: #ffffff !important;
+    color: #111827 !important;
+    border: 1px solid rgba(255, 255, 255, 0.95) !important;
+    box-shadow:
+      0 4px 12px -2px rgba(0, 0, 0, 0.08),
+      0 1px 3px rgba(0, 0, 0, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+  }
+
+  /* Selected / Active Highlight — High-Contrast Obsidian Capsule (Status Pills & Tabs) */
+  .tactile-pill.is-selected,
+  .tactile-pill[aria-pressed="true"],
+  .tactile-btn.is-selected {
+    background-color: #18181b !important;
+    color: #ffffff !important;
+    border-color: #18181b !important;
+    box-shadow:
+      0 4px 10px -1px rgba(0, 0, 0, 0.22),
+      0 2px 0 rgba(0, 0, 0, 0.16) !important;
+  }
+
+  /* Selected / Active Highlight — Tactile Rounded-Square Checkbox */
+  .tactile-check {
+    border-radius: 10px;
+  }
+
+  .tactile-check:not(.is-selected):not([aria-checked="true"]) {
+    background-color: #f4f4f5;
+    border: 1px solid #e4e4e7;
+  }
+
+  .tactile-check.is-selected,
+  .tactile-check[aria-checked="true"] {
+    background-color: #18181b !important;
+    color: #ffffff !important;
+    border-color: #18181b !important;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18) !important;
+  }
+
+  /* WCAG 2.2 AA Accessible Focus Ring */
+  .tactile-btn:focus-visible,
+  .tactile-trigger:focus-visible,
+  .tactile-nav-item:focus-visible,
+  .tactile-pill:focus-visible,
+  .tactile-check:focus-visible,
+  .tactile-row:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+
+  .tactile-btn:disabled,
+  .tactile-trigger:disabled,
+  .tactile-nav-item:disabled,
+  .tactile-pill:disabled,
+  .tactile-check:disabled {
+    transform: none;
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  /* Pointer- & Keyboard-Originated Tactile Ripple (+15% footprint & opacity) */
+  .tactile-ripple {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(
+      circle,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.18) 60%,
+      transparent 100%
+    );
+    transform: scale(0);
+    opacity: 1;
+    animation: tactileRippleExpand var(--ripple-duration) var(--tactile-ease) forwards;
+    z-index: 1;
+  }
+
+  .tactile-btn--light .tactile-ripple,
+  .tactile-trigger--light .tactile-ripple,
+  .tactile-nav-item .tactile-ripple,
+  .tactile-pill:not(.is-selected):not([aria-pressed="true"]) .tactile-ripple,
+  .tactile-row .tactile-ripple {
+    background: radial-gradient(
+      circle,
+      rgba(0, 0, 0, 0.22) 0%,
+      rgba(0, 0, 0, 0.1) 60%,
+      transparent 100%
+    );
+  }
+
+  @keyframes tactileRippleExpand {
+    0% {
+      transform: scale(0);
+      opacity: 0.95;
+    }
+    70% {
+      opacity: 0.45;
+    }
+    100% {
+      transform: scale(2.3);
+      opacity: 0;
+    }
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  .tactile-btn,
+  .tactile-trigger,
+  .tactile-nav-item,
+  .tactile-pill,
+  .tactile-check,
+  .tactile-row {
+    transition: background-color 150ms ease, border-color 150ms ease !important;
+    transform: none !important;
+  }
+  .tactile-ripple {
+    display: none !important;
+  }
+}
