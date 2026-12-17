@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-type Audience = { id: string; name: string; description?: string | null; contact_count: number; created_at: string };
+import { useCallback, useEffect, useMemo, useState } from 'react';
+type Audience = { id: string; name: string; description?: string | null; contact_count: number; created_at: string; sample_contacts?: Contact[] };
 type Contact = { name: string; email: string };
 type Campaign = { id: string; title: string; subject: string; sent_count: number; total_recipients: number; daily_target: number; daily_percent: number; status: string; queued_count?: number; last_batch_date?: string | null };
 function parseCsv(input: string) {
@@ -29,7 +29,7 @@ function parseCsv(input: string) {
   return { contacts, skipped };
 }
 
-export default function BannerEmailStudio({ activeTab, onTabChange }: { activeTab: 'email' | 'lists'; onTabChange: (tab: 'email' | 'lists') => void }) {
+export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLaunched }: { activeTab: 'email' | 'lists'; onTabChange: (tab: 'email' | 'lists') => void; onCampaignLaunched: (campaign: Campaign) => void }) {
   const [audiences, setAudiences] = useState<Audience[]>([]);
   const [audienceName, setAudienceName] = useState('');
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -41,12 +41,15 @@ export default function BannerEmailStudio({ activeTab, onTabChange }: { activeTa
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [title, setTitle] = useState(''); const [sender, setSender] = useState('courseregistration.csda@gmail.com');
   const [subject, setSubject] = useState(''); const [headline, setHeadline] = useState(''); const [bodyText, setBodyText] = useState('');
-  const [destination, setDestination] = useState(''); const [cta, setCta] = useState('Learn More'); const [imageUrl, setImageUrl] = useState(''); const [imageSize, setImageSize] = useState(0);
-  const [selectedAudienceIds, setSelectedAudienceIds] = useState<string[]>([]); const [dedupedCount, setDedupedCount] = useState(0); const [campaignBusy, setCampaignBusy] = useState(false);
+  const [destination, setDestination] = useState(''); const [cta, setCta] = useState('Learn More'); const [previewImageUrl, setPreviewImageUrl] = useState(''); const [uploadedImageUrl, setUploadedImageUrl] = useState(''); const [compressionBadge, setCompressionBadge] = useState(''); const [isUploadingImage, setIsUploadingImage] = useState(false); const imageUrl = uploadedImageUrl || previewImageUrl;
+  const [selectedAudienceIds, setSelectedAudienceIds] = useState<string[]>([]); const [dedupedCount, setDedupedCount] = useState(0); const [previewRecipientIndex, setPreviewRecipientIndex] = useState(0); const [campaignBusy, setCampaignBusy] = useState(false);
+  useEffect(() => () => { if (previewImageUrl.startsWith('blob:')) URL.revokeObjectURL(previewImageUrl); }, [previewImageUrl]);
   const load = useCallback(async () => {
-    try { const [response, campaignResponse] = await Promise.all([fetch('/api/banner-audiences'), fetch('/api/banner-campaigns')]); const result = await response.json(); const campaignResult = await campaignResponse.json(); if (response.ok) setAudiences(result.audiences || []); if (campaignResponse.ok) setCampaigns(campaignResult.campaigns || []); } catch { /* keep current view */ }
+    try { const [response, campaignResponse] = await Promise.all([fetch('/api/banner-audiences'), fetch('/api/banner-campaigns')]); const result = await response.json(); const campaignResult = await campaignResponse.json(); if (response.ok) setAudiences(result.audiences || []); if (campaignResponse.ok) { const nextCampaigns = campaignResult.campaigns || []; setCampaigns(nextCampaigns); return nextCampaigns.some((campaign: Campaign) => campaign.status === 'sending'); } } catch { /* keep current view */ }
+    return false;
   }, []);
-  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 20000); return () => window.clearInterval(timer); }, [load]);
+  const hasActiveCampaign = campaigns.some((campaign) => campaign.status === 'sending');
+  useEffect(() => { let timer: number | undefined; let cancelled = false; const poll = async () => { await load(); if (!cancelled) timer = window.setTimeout(poll, hasActiveCampaign ? 3000 : 25000); }; void poll(); return () => { cancelled = true; if (timer) window.clearTimeout(timer); }; }, [load, hasActiveCampaign]);
   useEffect(() => { if (activeTab === 'email') void load(); }, [activeTab, load]);
   useEffect(() => { let cancelled = false; if (!selectedAudienceIds.length) { setDedupedCount(0); return; } fetch(`/api/banner-campaigns?audience_ids=${encodeURIComponent(selectedAudienceIds.join(','))}`).then((response) => response.json()).then((result) => { if (!cancelled) setDedupedCount(Number(result.eligibleCount || 0)); }).catch(() => { if (!cancelled) setDedupedCount(0); }); return () => { cancelled = true; }; }, [selectedAudienceIds]);
   async function readFile(file?: File) {
@@ -74,7 +77,9 @@ export default function BannerEmailStudio({ activeTab, onTabChange }: { activeTa
   }
   const eligibleCount = dedupedCount;
   const targetCount = eligibleCount > 450 ? Math.min(450, Math.ceil(eligibleCount * 0.7)) : eligibleCount;
-  const isFormComplete = Boolean(title.trim() && subject.trim() && headline.trim() && bodyText.trim() && /^https?:\/\//i.test(destination.trim()) && selectedAudienceIds.length > 0 && eligibleCount > 0);
+  const previewRecipients = useMemo(() => { const seen = new Set<string>(); return audiences.filter((audience) => selectedAudienceIds.includes(audience.id)).flatMap((audience) => audience.sample_contacts || []).filter((contact) => { const key = contact.email.trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }); }, [audiences, selectedAudienceIds]);
+  const activePreviewRecipient = previewRecipients.length ? previewRecipients[previewRecipientIndex % previewRecipients.length] : { name: 'Friend', email: '' };
+  const isFormComplete = Boolean(title.trim() && subject.trim() && headline.trim() && bodyText.trim() && /^https?:\/\//i.test(destination.trim()) && selectedAudienceIds.length > 0 && eligibleCount > 0 && !isUploadingImage && (!previewImageUrl || Boolean(uploadedImageUrl)));
   async function launch() {
     if (campaignBusy || !isFormComplete) return;
     if (!window.confirm(`Publish “${title}” to ${eligibleCount} eligible contacts? It will begin sending immediately.`)) return;
@@ -82,15 +87,44 @@ export default function BannerEmailStudio({ activeTab, onTabChange }: { activeTa
     try {
       const response = await fetch('/api/banner-campaigns', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, sender_email: sender, subject, headline, body_text: bodyText, destination_url: destination, cta_label: cta, image_url: imageUrl || null, audience_ids: selectedAudienceIds }) });
       const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Campaign request failed.');
-      setMessage('Campaign launched and queued.'); await load(); onTabChange('lists');
+      setMessage('Campaign launched and queued.'); onCampaignLaunched(result.campaign as Campaign); await load(); onTabChange('lists');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Campaign request failed.'); }
     finally { setCampaignBusy(false); }
   }
+  async function compressImageToWebp(file: File, maxWidth = 600, quality = 0.86): Promise<File> {
+    const validMime = ['image/png', 'image/jpeg', 'image/webp'].includes(file.type);
+    const validExtension = /\.(png|jpe?g|webp)$/i.test(file.name);
+    if (!validMime || !validExtension) throw new Error('Choose a PNG, JPG, JPEG, or WebP image.');
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxWidth / bitmap.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) { bitmap.close(); throw new Error('This browser could not prepare the image.'); }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const webpBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+    if (!webpBlob || webpBlob.type !== 'image/webp') throw new Error('This browser cannot create verified WebP images. Please use a browser with WebP support.');
+    const header = new Uint8Array(await webpBlob.slice(0, 12).arrayBuffer());
+    if (header.length < 12 || String.fromCharCode(...header.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...header.slice(8, 12)) !== 'WEBP') throw new Error('The browser returned an invalid WebP image.');
+    const baseName = file.name.replace(/\.[^.]+$/, '').trim() || 'banner-ad';
+    return new File([webpBlob], `${baseName}.webp`, { type: 'image/webp' });
+  }
   async function uploadImage(file?: File) {
-    if (!file) return; setMessage('');
-    const form = new FormData(); form.append('file', file);
-    try { const response = await fetch('/api/banner-upload', { method: 'POST', body: form }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Image upload failed.'); setImageUrl(result.url); setImageSize(Number(result.sizeBytes || file.size)); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Image upload failed.'); }
+    if (!file) return;
+    setMessage(''); setIsUploadingImage(true); setUploadedImageUrl(''); setCompressionBadge('');
+    try {
+      const webpFile = await compressImageToWebp(file);
+      const localPreviewUrl = URL.createObjectURL(webpFile);
+      setPreviewImageUrl((previous) => { if (previous.startsWith('blob:')) URL.revokeObjectURL(previous); return localPreviewUrl; });
+      setCompressionBadge(`WebP Verified: ${(file.size / 1024).toFixed(1)} KB → ${(webpFile.size / 1024).toFixed(1)} KB (.webp)`);
+      const form = new FormData(); form.append('file', webpFile);
+      const response = await fetch('/api/banner-upload', { method: 'POST', body: form });
+      const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Image upload failed.');
+      setUploadedImageUrl(result.url);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Image upload failed.'); }
+    finally { setIsUploadingImage(false); }
   }
   return <section className="space-y-5">
     <div className={`hidden gap-5 md:grid-cols-1 xl:grid-cols-[minmax(340px,0.9fr)_minmax(380px,1.1fr)] ${activeTab==='email'?'md:grid':''}`}>
@@ -101,16 +135,16 @@ export default function BannerEmailStudio({ activeTab, onTabChange }: { activeTa
         <label className="text-xs font-medium sm:col-span-2">Headline<input value={headline} onChange={(e)=>setHeadline(e.target.value)} className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
         <label className="text-xs font-medium sm:col-span-2">Short body copy<textarea rows={4} value={bodyText} onChange={(e)=>setBodyText(e.target.value)} placeholder="Hi {name}, ..." className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
         <label className="text-xs font-medium">Ad graphic (PNG/JPG/WebP)<input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" onChange={(e)=>void uploadImage(e.target.files?.[0])} className="mt-1 block w-full text-xs"/></label>
-        <div className="flex items-center gap-2">{imageUrl&&<img src={imageUrl} alt="Uploaded ad graphic preview" className="h-14 w-20 rounded border object-cover"/>}{imageUrl&&<span className="text-xs text-slate-500">{Math.round(imageSize/1024)} KB · WebP optimized</span>}</div>
+        <div className="flex items-center gap-2">{imageUrl&&<img src={imageUrl} alt="Uploaded ad graphic preview" className="h-14 w-20 rounded border object-cover"/>}{compressionBadge&&<span className="text-xs text-emerald-700">{compressionBadge}</span>}</div>
         <label className="text-xs font-medium sm:col-span-2">Live destination URL<input type="url" value={destination} onChange={(e)=>setDestination(e.target.value)} placeholder="https://…" className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
         <label className="text-xs font-medium">CTA button text<input value={cta} onChange={(e)=>setCta(e.target.value)} className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
 
       </div>
       <fieldset className="mt-4"><legend className="text-xs font-semibold">Target CSV Audiences</legend><div className="mt-2 max-h-36 space-y-2 overflow-auto">{audiences.map((audience)=><label key={audience.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedAudienceIds.includes(audience.id)} onChange={(e)=>setSelectedAudienceIds((ids)=>e.target.checked?[...ids,audience.id]:ids.filter((id)=>id!==audience.id))}/><span className="truncate">{audience.name}</span><span className="ml-auto text-xs text-slate-500">{audience.contact_count}</span></label>)}{!audiences.length&&<p className="text-xs text-slate-500">Save a CSV audience first.</p>}</div></fieldset><button type="button" onClick={()=>onTabChange('lists')} className="mt-2 text-xs text-blue-700 hover:underline">Manage / Upload CSVs →</button>
       <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm"><strong>Auto-Schedule · 70%/day</strong><p className="mt-1 text-xs text-slate-700">{eligibleCount} contacts ➔ sends {targetCount} on Day 1{eligibleCount>targetCount?`, remaining ${eligibleCount-targetCount} automatically on Day 2+`:' in 1 sweep today'} (max 450/day)</p></div>
-      <div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={!isFormComplete||campaignBusy} onClick={()=>void launch()} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">Publish &amp; Launch Campaign</button></div>{!isFormComplete&&!campaignBusy&&<p className="mt-2 text-xs text-slate-500">Complete all fields and select at least 1 CSV list to enable publishing.</p>}
+      <div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={!isFormComplete||campaignBusy||isUploadingImage} onClick={()=>void launch()} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">Publish &amp; Launch Campaign</button></div>{!isFormComplete&&!campaignBusy&&<p className="mt-2 text-xs text-slate-500">Complete all fields and select at least 1 CSV list to enable publishing.</p>}
       </div>
-      <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5"><h3 className="font-semibold">Live Inbox Preview</h3><article className="mt-3 rounded-lg border bg-slate-50 p-4 text-sm"><p>Hi Maria,</p>{imageUrl&&<><a href={destination||'#'} aria-label={`Campaign image links to ${destination||'destination URL'}`}><img src={imageUrl} alt={headline||'Campaign ad preview'} className="my-3 w-full rounded-lg object-cover border border-slate-200"/></a>{destination&&<p className="text-[11px] text-blue-700">Image links to {destination}</p>}</>}<h2 className="my-3 text-xl font-bold">{headline||'Your campaign headline'}</h2><p className="whitespace-pre-wrap">{bodyText.replace(/\{name\}/gi,'Maria')||'Your short body copy appears here.'}</p><a href={destination||'#'} className="mt-4 inline-block rounded bg-blue-900 px-4 py-2 font-semibold text-white">{cta||'Learn More'}</a><p className="mt-5 text-xs text-slate-500">CSDA announcements · Unsubscribe</p></article>
+      <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5"><article className="mt-3 rounded-lg border bg-slate-50 p-4 text-sm"><header className="mb-2 flex items-center justify-between"><h4 className="font-semibold">Live Inbox Preview</h4>{previewRecipients.length>0&&<div className="flex items-center gap-1 text-xs"><button type="button" aria-label="Previous preview recipient" onClick={()=>setPreviewRecipientIndex((index)=>(index-1+previewRecipients.length)%previewRecipients.length)} className="rounded px-1">‹</button><span>{(previewRecipientIndex%previewRecipients.length)+1} of {previewRecipients.length}</span><button type="button" aria-label="Next preview recipient" onClick={()=>setPreviewRecipientIndex((index)=>(index+1)%previewRecipients.length)} className="rounded px-1">›</button></div>}</header><p>Hi {activePreviewRecipient.name || 'Friend'},</p>{imageUrl&&<><a href={destination||'#'} aria-label={`Campaign image links to ${destination||'destination URL'}`}><img src={imageUrl} alt={headline||'Campaign ad preview'} className="my-3 w-full rounded-lg object-cover border border-slate-200"/></a>{destination&&<p className="text-[11px] text-blue-700">Image links to {destination}</p>}</>}<h2 className="my-3 text-xl font-bold">{headline||'Your campaign headline'}</h2><p className="whitespace-pre-wrap">{bodyText.replace(/\{name\}/gi,activePreviewRecipient.name||'Friend')||'Your short body copy appears here.'}</p><a href={destination||'#'} className="mt-4 inline-block rounded bg-blue-900 px-4 py-2 font-semibold text-white">{cta||'Learn More'}</a><p className="mt-5 text-xs text-slate-500">CSDA announcements · Unsubscribe</p></article>
       </div>
       {message&&<p role="status" className="xl:col-span-2 text-sm text-slate-700">{message}</p>}
     </div>
