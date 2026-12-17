@@ -86,10 +86,11 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   const previewRecipients = useMemo(() => { const seen = new Set<string>(); return audiences.filter((audience) => selectedAudienceIds.includes(audience.id)).flatMap((audience) => audience.sample_contacts || []).filter((contact) => { const key = contact.email.trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }); }, [audiences, selectedAudienceIds]);
   const activePreviewRecipient = previewRecipients.length ? previewRecipients[previewRecipientIndex % previewRecipients.length] : { name: 'Friend', email: '' };
   const validSenders = ['courseregistration.csda@gmail.com','horizonenrollments.csda@gmail.com'];
-  const normalizeHotspotUrl = (value: string) => { const url = value.trim(); return url && !/^https?:\/\//i.test(url) ? `https://${url}` : url; };
+  const normalizeHotspotUrl = (value: string) => { const url = value.trim(); if (!url || /^https?:\/\//i.test(url) || /^[a-z][a-z0-9+.-]*:/i.test(url)) return url; const bareDomain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#].*)?$/i; return bareDomain.test(url) ? `https://${url}` : url; };
+  const isValidHotspotUrl = (value: string) => { if (!/^https?:\/\/.+/i.test(value)) return false; try { const parsed = new URL(value); return ['http:', 'https:'].includes(parsed.protocol) && Boolean(parsed.hostname.includes('.')); } catch { return false; } };
   const hasArtwork = Boolean(uploadedImageUrl || selectedImageFile || previewImageUrl);
   const normalizedHotspots = hotspots.map((spot) => ({ ...spot, url: normalizeHotspotUrl(spot.url) }));
-  const hasValidHotspotTarget = normalizedHotspots.some((spot) => /^https?:\/\/.+/i.test(spot.url));
+  const hasValidHotspotTarget = normalizedHotspots.some((spot) => isValidHotspotUrl(spot.url));
   const requiredMissing = [!validSenders.includes(sender) && 'valid Sender Gmail', !subject.trim() && 'Email Subject', !/^https?:\/\//i.test(destination.trim()) && 'valid Destination URL', (selectedAudienceIds.length < 1 || selectedValidRecipientCount < 1) && 'at least 1 CSV list with active recipients', imageLinkMode==='hotspots' && (!hasArtwork || !hasValidHotspotTarget) && 'artwork and at least one hotspot with a valid Target URL', fallbackImageUrl.trim() && !/^https?:\/\//i.test(fallbackImageUrl.trim()) && 'valid Background / Fallback URL'].filter(Boolean) as string[];
   async function launch(confirmOptional = false) {
     if (campaignBusy) return;
@@ -102,6 +103,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
     if(!launchRequestKeyRef.current)launchRequestKeyRef.current=crypto.randomUUID();
     let compiledGrid: ImageTile[] = []; let explicitCampaignRejection = false;
     try {
+      if (selectedImageFileRef.current !== selectedImageFile) throw new Error('Artwork selection changed. Please retry the campaign launch.');
       compiledGrid = imageLinkMode==='hotspots' ? await compileHotspotGrid(campaignImageUrl || uploadedImageUrl) : [];
       const campaignPayload = { title, sender_email: sender, sender_name: senderName, subject, headline, body_text: bodyText, destination_url: destination, cta_label: cta, image_url: campaignImageUrl || imageUrl || null, audience_ids: selectedAudienceIds, image_link_mode: imageLinkMode, whole_image_url: wholeImageUrl || destination, fallback_image_url: fallbackImageUrl, hotspots: normalizedHotspots, image_grid: compiledGrid };
       const response = editingCampaignId
@@ -128,7 +130,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
     catch (error) { setMessage(error instanceof Error ? error.message : 'Could not load CSV contents.'); }
   }
   function applyCampaign(campaign: Campaign) {
-    selectedImageFileRef.current = null; setSelectedImageFile(null);
+    selectedImageFileRef.current = null; setSelectedImageFile(null); setIsUploadingImage(false);
     const editable = Number(campaign.sent_count || 0) === 0 && ['draft','paused'].includes(campaign.status);
     setEditingCampaignId(editable ? campaign.id : null);
     setTitle(campaign.title || ''); setSender(campaign.sender_email || 'courseregistration.csda@gmail.com'); setSenderName(campaign.sender_name || 'Cordillera School of Digital Arts'); setSubject(campaign.subject || ''); setHeadline(campaign.headline || ''); setBodyText(campaign.body_text || ''); setCta(typeof campaign.cta_label === 'string' ? campaign.cta_label : 'Learn More'); setDestination(campaign.destination_url || ''); setUploadedImageUrl(campaign.image_url || ''); setPreviewImageUrl(''); setImageLinkMode(campaign.image_link_mode||'none'); setWholeImageUrl(campaign.whole_image_url||''); setFallbackImageUrl(campaign.fallback_image_url||''); setHotspots((campaign.hotspots||[]).map(clampHotspot)); setImageGrid(campaign.image_grid||[]); setSelectedHotspotId(''); setSelectedAudienceIds(campaign.audience_ids || []); setMissingFields([]); setMessage(editable ? `Editing Existing Campaign: ${campaign.title}` : `Loaded as a new copy. The original campaign and send history will not be changed.`); onTabChange('email'); window.scrollTo({top:0,behavior:'smooth'});
@@ -153,10 +155,10 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   function updateHotspot(id:string,patch:Partial<Hotspot>){setHotspots((items)=>items.map((item)=>{if(item.id!==id)return item;const next=clampHotspot({...item,...patch});return items.some((other)=>other.id!==id&&rectsOverlap(other,next))?item:next;}));}
   async function compileHotspotGrid(sourceUrl: string):Promise<ImageTile[]>{
     if(imageLinkMode!=='hotspots')return [];
-    const validHotspots = normalizedHotspots.filter((spot)=>/^https?:\/\/.+/i.test(spot.url));
+    const validHotspots = normalizedHotspots.filter((spot)=>isValidHotspotUrl(spot.url));
     if(!validHotspots.length)throw new Error('Add at least one hotspot Target URL beginning with http:// or https://.');
-    if(!uploadedImageUrl)throw new Error('Upload .webp artwork before compiling hotspots.');
-    const source=new Image();source.crossOrigin='anonymous';source.src=imageUrl;await source.decode();
+    if(!sourceUrl)throw new Error('Upload .webp artwork before compiling hotspots.');
+    const source=new Image();source.crossOrigin='anonymous';source.src=sourceUrl;await source.decode();
     const xs=[0,100,...validHotspots.flatMap((spot)=>[spot.xPct,spot.xPct+spot.wPct])].map((v)=>Math.max(0,Math.min(100,v))).sort((a,b)=>a-b).filter((v,i,a)=>i===0||Math.abs(v-a[i-1])>0.01);
     const ys=[0,100,...validHotspots.flatMap((spot)=>[spot.yPct,spot.yPct+spot.hPct])].map((v)=>Math.max(0,Math.min(100,v))).sort((a,b)=>a-b).filter((v,i,a)=>i===0||Math.abs(v-a[i-1])>0.01);
     const form=new FormData();const manifest:Array<{row:number;col:number;width:number;linkUrl:string;alt:string}>=[];let totalBytes=0;const maxGridBytes=2.8*1024*1024;
@@ -166,6 +168,22 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   function beginHotspotDrag(event:React.PointerEvent<HTMLElement>,spot:Hotspot,mode:'move'|'resize'){if(imageLinkMode!=='hotspots'||hideHotspotOverlay)return;event.preventDefault();event.stopPropagation();setSelectedHotspotId(spot.id);event.currentTarget.setPointerCapture(event.pointerId);hotspotDragRef.current={id:spot.id,mode,startX:event.clientX,startY:event.clientY,initial:{...spot},box:artworkRef.current!.getBoundingClientRect()};}
   function moveHotspot(event:React.PointerEvent<HTMLDivElement>){const drag=hotspotDragRef.current;if(!drag)return;const dx=(event.clientX-drag.startX)/drag.box.width*100,dy=(event.clientY-drag.startY)/drag.box.height*100;if(drag.mode==='move')updateHotspot(drag.id,{xPct:drag.initial.xPct+dx,yPct:drag.initial.yPct+dy});else updateHotspot(drag.id,{wPct:drag.initial.wPct+dx,hPct:drag.initial.hPct+dy});}
   function finishHotspotDrag(){hotspotDragRef.current=null;}
+  async function compressImageToWebp(file: File, maxWidth = 600, quality = 0.86): Promise<File> {
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    if (header.length < 12 || String.fromCharCode(...header.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...header.slice(8, 12)) !== 'WEBP') throw new Error('Only valid .webp images are accepted.');
+    let bitmap: ImageBitmap;
+    try { bitmap = await createImageBitmap(file); } catch { throw new Error('The selected .webp file is damaged or cannot be decoded.'); }
+    try {
+      const scale = Math.min(1, maxWidth / bitmap.width);
+      const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d'); if (!context) throw new Error('This browser could not prepare the .webp image.');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+      if (!blob || blob.type !== 'image/webp') throw new Error('This browser could not encode the .webp image.');
+      const baseName = file.name.replace(/\.webp$/i, '').trim() || 'banner-ad';
+      return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+    } finally { bitmap.close(); }
+  }
   async function uploadWebpFile(file: File): Promise<string> {
     if (uploadPromiseRef.current?.file === file) return uploadPromiseRef.current.promise;
     const operation = (async () => {
@@ -174,7 +192,8 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
       setIsUploadingImage(true); setMessage(''); setUploadedImageUrl(''); setCompressionBadge('');
       const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
       if (header.length < 12 || String.fromCharCode(...header.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...header.slice(8, 12)) !== 'WEBP') throw new Error('Only valid .webp images are accepted.');
-      const form = new FormData(); form.append('file', file);
+      const uploadFile = await compressImageToWebp(file);
+      const form = new FormData(); form.append('file', uploadFile);
       const response = await fetch('/api/banner-upload', { method: 'POST', body: form });
       const result = await response.json();
       if (!response.ok || typeof result.url !== 'string') throw new Error(result.error || 'WebP upload failed.');
@@ -184,7 +203,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
     uploadPromiseRef.current = { file, promise: operation };
     setIsUploadingImage(true);
     try { return await operation; }
-    finally { if (uploadPromiseRef.current?.promise === operation) uploadPromiseRef.current = null; if (selectedImageFileRef.current === file) setIsUploadingImage(false); }
+    finally { if (uploadPromiseRef.current?.promise === operation) { uploadPromiseRef.current = null; setIsUploadingImage(false); } }
   }
   async function uploadImage(file?: File) {
     if (!file) return;
@@ -203,7 +222,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
         <label className="text-xs font-medium sm:col-span-2">Email subject<input value={subject} onChange={(e)=>{setSubject(e.target.value);setMissingFields((fields)=>fields.filter((field)=>field!=='Email Subject'))}} className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm ${missingFields.includes('Email Subject')?'border-rose-500 ring-1 ring-rose-300':''}`}/></label>
         <label className="text-xs font-medium sm:col-span-2">Headline<input value={headline} onChange={(e)=>setHeadline(e.target.value)} className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
         <label className="text-xs font-medium sm:col-span-2">Short body copy<textarea rows={4} value={bodyText} onChange={(e)=>setBodyText(e.target.value)} placeholder="Hi {name}, ..." className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"/></label>
-        <label className="text-xs font-medium">Ad graphic (.webp only)<input type="file" accept=".webp,image/webp" onChange={(e)=>void uploadImage(e.target.files?.[0])} className="mt-1 block w-full text-xs"/>{isUploadingImage&&<span className="mt-1 inline-block rounded-full bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800">Uploading .webp...</span>}{uploadedImageUrl&&<span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-800">✓ Uploaded (.webp)</span>}</label>
+        <label className="text-xs font-medium">Ad graphic (.webp only)<input type="file" accept=".webp,image/webp" disabled={campaignBusy} onChange={(e)=>void uploadImage(e.target.files?.[0])} className="mt-1 block w-full text-xs"/>{isUploadingImage&&<span className="mt-1 inline-block rounded-full bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800">Uploading .webp...</span>}{uploadedImageUrl&&<span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-800">✓ Uploaded (.webp)</span>}</label>
         <div className="flex items-center gap-2">{imageUrl&&<img src={imageUrl} alt="Uploaded ad graphic preview" className="h-14 w-20 rounded border object-cover"/>}{compressionBadge&&<span className="text-xs text-emerald-700">{compressionBadge}</span>}</div>
         <div id="banner-artwork-editor" tabIndex={-1} className="sm:col-span-2 rounded-lg border border-slate-200 p-3"><p className="text-xs font-semibold">Artwork Click Behavior</p><div className="mt-2 flex flex-wrap gap-3 text-xs">{([['none','No Image Link'],['whole','Whole-Image Link'],['hotspots','Multiple Clickable Hotspots']] as const).map(([value,label])=><label key={value} className="flex items-center gap-1"><input type="radio" name="imageLinkMode" checked={imageLinkMode===value} onChange={()=>setImageLinkMode(value)}/>{label}</label>)}</div>{imageLinkMode==='whole'&&<label className="mt-2 block text-xs">Image Click URL<input value={wholeImageUrl||destination} onChange={(e)=>setWholeImageUrl(e.target.value)} placeholder="https://example.com" className="mt-1 w-full rounded border px-2 py-1.5"/></label>}{imageLinkMode==='hotspots'&&<><label className="mt-2 block text-xs">Background / Fallback URL (optional)<input value={fallbackImageUrl} onChange={(e)=>setFallbackImageUrl(e.target.value)} placeholder="Leave blank to keep other areas unlinked" className="mt-1 w-full rounded border px-2 py-1.5"/></label><div className="mt-3 flex items-center justify-between"><button type="button" disabled={hotspots.length>=8} onClick={addHotspot} className="rounded border px-2 py-1 text-xs disabled:opacity-40">+ Add Hotspot ({hotspots.length}/8)</button><label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={hideHotspotOverlay} onChange={(e)=>setHideHotspotOverlay(e.target.checked)}/>Preview Invisible (Inbox View)</label></div></>}{imageUrl&&<div ref={artworkRef} onPointerMove={moveHotspot} onPointerUp={finishHotspotDrag} onPointerCancel={finishHotspotDrag} className="relative mt-3 select-none overflow-hidden rounded border bg-slate-50"><img src={imageUrl} alt="Artwork with editable email link regions" draggable={false} className="block h-auto w-full"/>{imageLinkMode==='hotspots'&&hotspots.map((spot,index)=><div key={spot.id} title={`${spot.label}: ${spot.url||'Target URL required'}`} onPointerDown={(event)=>beginHotspotDrag(event,spot,'move')} onClick={()=>setSelectedHotspotId(spot.id)} className={`absolute touch-none ${hideHotspotOverlay?'border-transparent bg-transparent':'border-2 border-dashed bg-opacity-25'} ${['border-red-500 bg-red-300','border-blue-500 bg-blue-300','border-emerald-500 bg-emerald-300','border-purple-500 bg-purple-300','border-amber-500 bg-amber-300','border-pink-500 bg-pink-300','border-cyan-500 bg-cyan-300','border-lime-500 bg-lime-300'][index%8]} ${selectedHotspotId===spot.id?'ring-2 ring-white':''}`} style={{left:`${spot.xPct}%`,top:`${spot.yPct}%`,width:`${spot.wPct}%`,height:`${spot.hPct}%`}}><span className={`${hideHotspotOverlay?'hidden':''} absolute left-0 top-0 rounded-br bg-slate-950/75 px-1 text-[10px] text-white`}>#{index+1} {spot.label}</span><button type="button" aria-label={`Resize ${spot.label}`} onPointerDown={(event)=>beginHotspotDrag(event,spot,'resize')} className={`${hideHotspotOverlay?'hidden':''} absolute -bottom-1 -right-1 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-slate-900`}/></div>)}</div>}{imageLinkMode==='hotspots'&&<div className="mt-3 space-y-2">{hotspots.map((spot,index)=><div key={spot.id} className={`rounded border p-2 ${selectedHotspotId===spot.id?'border-blue-400 bg-blue-50':'border-slate-200'}`}><div className="flex items-center gap-2"><button type="button" onClick={()=>setSelectedHotspotId(spot.id)} className="text-left text-xs font-semibold">#{index+1} · {spot.label||'Unnamed hotspot'}</button><span className="min-w-0 flex-1 truncate text-[10px] text-slate-500">{spot.url||'Target URL missing'}</span><button type="button" aria-label={`Delete ${spot.label}`} onClick={()=>{setHotspots((items)=>items.filter((item)=>item.id!==spot.id));if(selectedHotspotId===spot.id)setSelectedHotspotId('')}} className="text-rose-700">×</button></div>{selectedHotspotId===spot.id&&<div className="mt-2 grid gap-2 sm:grid-cols-2"><label className="text-[11px]">Target URL<input value={spot.url} onChange={(e)=>updateHotspot(spot.id,{url:e.target.value})} onBlur={(e)=>updateHotspot(spot.id,{url:normalizeHotspotUrl(e.target.value)})} placeholder="csda.edu.ph/enroll or https://example.com" className="mt-1 w-full rounded border px-2 py-1.5 text-xs"/></label><label className="text-[11px]">Accessible Alt Label<input value={spot.label} onChange={(e)=>updateHotspot(spot.id,{label:e.target.value})} className="mt-1 w-full rounded border px-2 py-1.5 text-xs"/></label></div>}</div>)}{!hotspots.length&&<p className="text-xs text-slate-500">Add a hotspot, then drag and resize it over the artwork.</p>}</div>}</div>
         <label className="text-xs font-medium sm:col-span-2">Live destination URL<input type="url" value={destination} onChange={(e)=>{setDestination(e.target.value);setMissingFields((fields)=>fields.filter((field)=>field!=='valid Destination URL'))}} placeholder="https://…" className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm ${missingFields.includes('valid Destination URL')?'border-rose-500 ring-1 ring-rose-300':''}`}/></label>
