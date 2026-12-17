@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.10',
-  summary: 'Fixed banner-ads storage RLS upload permissions for .webp images and allowed blank Live destination URL when CTA button is omitted.'
+  version: '2.8.11',
+  summary: 'Made Live destination URL and CTA button text completely optional with zero blocking errors when left blank.'
 };
