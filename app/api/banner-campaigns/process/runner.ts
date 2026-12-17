@@ -4,6 +4,13 @@ import { supabase } from '@/lib/supabase';
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const manilaDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
 const PREPARATION_INTERRUPTED = 'Campaign preparation was interrupted before sending started. You can safely delete or recreate it.';
+async function reconcileCampaignSentCount(campaignId: string) {
+  const { count, error: countError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaignId).eq('status', 'sent');
+  if (countError) throw new Error('Unable to reconcile campaign sent count.');
+  const { error: updateError } = await supabase.from('banner_campaigns').update({ sent_count: count || 0 }).eq('id', campaignId);
+  if (updateError) throw new Error('Unable to save reconciled campaign sent count.');
+  return count || 0;
+}
 export async function recoverStaleBannerPreparations() { const cutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString(); const { error } = await supabase.from('banner_campaigns').update({ status: 'failed', preparation_error: PREPARATION_INTERRUPTED, completed_at: new Date().toISOString(), campaign_request_key: null }).eq('status', 'preparing').lt('created_at', cutoff); if (error) throw new Error('Unable to recover interrupted Banner campaign preparation.'); }
 export async function recoverStaleBannerRecipients() { const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString(); const message = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.'; const [stale, unstamped] = await Promise.all([supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').lt('processing_started_at', cutoff), supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').is('processing_started_at', null)]); if (stale.error || unstamped.error) throw new Error('Unable to mark interrupted recipients uncertain.'); }
 function createMailer() {
@@ -100,11 +107,9 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const { error: markError } = await supabase.from('banner_campaign_recipients').update({ status: 'sent', sent_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'processing');
         if (!markError) {
           processed += 1;
-          const { count: sentCount, error: sentCountError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent');
-          if (sentCountError) throw new Error('Email was sent but campaign progress could not be reconciled.');
-          campaign.sent_count = sentCount || 0;
-          const { error: progressError } = await supabase.from('banner_campaigns').update({ sent_count: campaign.sent_count, last_batch_date: day }).eq('id', campaign.id);
-          if (progressError) throw new Error('Email was sent but campaign progress could not be saved.');
+          campaign.sent_count = await reconcileCampaignSentCount(campaign.id);
+          const { error: progressError } = await supabase.from('banner_campaigns').update({ last_batch_date: day }).eq('id', campaign.id);
+          if (progressError) throw new Error('Email was sent but campaign progress date could not be saved.');
         }
       } catch (error) {
         await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: error instanceof Error ? error.message.slice(0, 500) : 'SMTP delivery failed' }).eq('id', recipient.id).eq('status','processing');
@@ -132,7 +137,11 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
       if (finalizeError) throw new Error('Unable to finalize campaign status.');
     }
     } finally {
-      await supabase.rpc('release_banner_campaign_lock', { p_campaign_id: campaign.id, p_token: workerToken });
+      try {
+        await reconcileCampaignSentCount(campaign.id);
+      } finally {
+        await supabase.rpc('release_banner_campaign_lock', { p_campaign_id: campaign.id, p_token: workerToken });
+      }
     }
   }
   return { processed, remainingToday, queuedCount, busy: busy && processed === 0 };

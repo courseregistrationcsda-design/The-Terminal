@@ -47,14 +47,16 @@ export async function POST(request: NextRequest) {
     if (deduped.has(email)) { skippedDuplicates += 1; continue; }
     deduped.set(email, { name: typeof contact.name === 'string' && contact.name.trim() ? contact.name.trim() : 'Friend', email });
   }
-  const { data: audience, error: audienceError } = await supabase.from('banner_audiences').insert({ name, description: typeof payload.description === 'string' ? payload.description.trim() || null : null, skipped_count: Math.max(0, Number(payload.skipped_count) || 0) + skippedDuplicates, detected_columns: Array.isArray(payload.detected_columns) ? payload.detected_columns.filter((column: unknown) => typeof column === 'string').slice(0, 100) : [] }).select('*').single();
+  const skippedInvalid = Math.max(0, Math.floor(Number(payload.skippedInvalidCount ?? payload.skipped_count) || 0));
+  const totalSkipped = skippedDuplicates + skippedInvalid;
+  const { data: audience, error: audienceError } = await supabase.from('banner_audiences').insert({ name, description: typeof payload.description === 'string' ? payload.description.trim() || null : null, skipped_count: totalSkipped, detected_columns: Array.isArray(payload.detected_columns) ? payload.detected_columns.filter((column: unknown) => typeof column === 'string').slice(0, 100) : [] }).select('*').single();
   if (audienceError || !audience) return errorResponse('Unable to create Banner audience.', 500);
   const contacts = [...deduped.values()].map((contact) => ({ ...contact, audience_id: audience.id }));
   const { error: contactsError } = contacts.length ? await supabase.from('banner_contacts').insert(contacts) : { error: null };
   if (contactsError) { await supabase.from('banner_audiences').delete().eq('id', audience.id); return errorResponse('Unable to import Banner audience contacts.', 500); }
   const { data: updated, error: updateError } = await supabase.from('banner_audiences').update({ contact_count: contacts.length }).eq('id', audience.id).select('*').single();
   if (updateError || !updated) return errorResponse('Audience imported but its contact count could not be updated.', 500);
-  return NextResponse.json({ audience: updated, importedCount: contacts.length, skippedDuplicates }, { status: 201 });
+  return NextResponse.json({ audience: updated, importedCount: contacts.length, skippedDuplicates, skippedInvalid, totalSkipped }, { status: 201 });
 }
 
 export async function DELETE(request: NextRequest) {
