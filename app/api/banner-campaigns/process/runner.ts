@@ -16,17 +16,28 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
   let processed = 0;
   let remainingToday = 0;
   let queuedCount = 0;
+  let busy = false;
   const query = supabase.from('banner_campaigns').select('*').eq('status', 'sending').order('created_at', { ascending: true });
   const { data: campaigns, error } = targetCampaignId ? await query.eq('id', targetCampaignId) : await query;
   if (error) throw new Error('Unable to load sending campaigns.');
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || (origin?.startsWith('https://') ? origin : 'https://theterminal-lake.vercel.app');
 
   for (const campaign of campaigns || []) {
+    const workerToken = crypto.randomUUID();
+    const { data: locked, error: lockError } = await supabase.rpc('try_lock_banner_campaign', { p_campaign_id: campaign.id, p_token: workerToken });
+    if (lockError) throw new Error('Unable to acquire campaign dispatch lock.');
+    if (!locked) { busy = true; continue; }
+    try {
+    const staleBefore = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const { error: staleError } = await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: 'Delivery result could not be confirmed after worker interruption; review before retrying.' }).eq('campaign_id', campaign.id).eq('status', 'processing').lt('processing_started_at', staleBefore);
+    if (staleError) throw new Error('Unable to recover interrupted campaign recipients.');
     const start = new Date(`${day}T00:00:00+08:00`).toISOString();
     const nextDay = new Date(new Date(start).getTime() + 86400000).toISOString();
-    const { count: sentToday } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent').gte('sent_at', start).lt('sent_at', nextDay);
+    const { count: sentToday, error: sentTodayError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent').gte('sent_at', start).lt('sent_at', nextDay);
+    if (sentTodayError) throw new Error('Unable to check campaign daily send quota.');
     remainingToday = Math.max(0, Number(campaign.daily_target || 0) - (sentToday || 0));
-    const { count: queuedBefore } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+    const { count: queuedBefore, error: queuedBeforeError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+    if (queuedBeforeError) throw new Error('Unable to check queued campaign recipients.');
     queuedCount = queuedBefore || 0;
     const limit = Math.min(remainingToday, 20);
     const { data: batch, error: batchError } = limit > 0 ? await supabase.from('banner_campaign_recipients').select('id,contact_id,name,email').eq('campaign_id', campaign.id).eq('status', 'queued').order('id').limit(limit) : { data: [], error: null };
@@ -34,7 +45,11 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     let transport: nodemailer.Transporter | null = null;
     for (let index = 0; index < (batch || []).length; index += 1) {
       const recipient = batch![index];
-      const { data: claimed } = await supabase.from('banner_campaign_recipients').update({ status: 'processing' }).eq('id', recipient.id).eq('status', 'queued').select('id').maybeSingle();
+      const { data: campaignState, error: stateError } = await supabase.from('banner_campaigns').select('status,worker_lock_token').eq('id', campaign.id).maybeSingle();
+      if (stateError) throw new Error('Unable to verify campaign state before send.');
+      if (!campaignState || campaignState.status !== 'sending' || campaignState.worker_lock_token !== workerToken) break;
+      const { data: claimed, error: claimError } = await supabase.from('banner_campaign_recipients').update({ status: 'processing', processing_started_at: new Date().toISOString() }).eq('id', recipient.id).eq('status', 'queued').select('id').maybeSingle();
+      if (claimError) throw new Error('Unable to claim queued recipient.');
       if (!claimed) continue;
       if (recipient.contact_id) {
         const { data: contact } = await supabase.from('banner_contacts').select('unsubscribed').eq('id', recipient.contact_id).maybeSingle();
@@ -52,8 +67,8 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const imageUrl = typeof campaign.image_url === 'string' && campaign.image_url.startsWith('https://') && /\.webp(?:$|\?)/i.test(campaign.image_url) ? campaign.image_url : '';
         const imageMode = String(campaign.image_link_mode || 'none');
         const wholeImageUrl = String(campaign.whole_image_url || destination);
-        const imageGrid = Array.isArray(campaign.image_grid) ? campaign.image_grid as Array<{row:number;col:number;width:number;src:string;linkUrl:string;alt?:string}> : [];
-        const hotspotTable = imageGrid.length ? `<table cellpadding="0" cellspacing="0" border="0" width="600" style="border-collapse:collapse;width:100%;max-width:600px"><tbody>${Array.from(new Set(imageGrid.map((tile)=>tile.row))).sort((a,b)=>a-b).map((row)=>`<tr>${imageGrid.filter((tile)=>tile.row===row).sort((a,b)=>a.col-b.col).map((tile)=>`<td width="${tile.width}" style="padding:0;width:${tile.width}px;line-height:0;font-size:0;border:0">${tile.linkUrl?`<a href="${escapeHtml(tile.linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tile.alt||'Artwork hotspot')}">`:''}<img src="${escapeHtml(tile.src)}" alt="${escapeHtml(tile.alt||headline||'Promotional artwork')}" width="${tile.width}" style="display:block;width:${tile.width}px;max-width:100%;height:auto;border:0;line-height:0;font-size:0"/>${tile.linkUrl?'</a>':''}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+        const imageGrid = Array.isArray(campaign.image_grid) ? (campaign.image_grid as Array<{row:number;col:number;width:number;src:string;linkUrl:string;alt?:string}>).filter((tile)=>Number.isInteger(tile.row)&&tile.row>=0&&Number.isInteger(tile.col)&&tile.col>=0&&Number.isInteger(tile.width)&&tile.width>=1&&tile.width<=600&&typeof tile.src==='string'&&/^https:\/\//i.test(tile.src)&&typeof tile.linkUrl==='string'&&(!tile.linkUrl||/^https?:\/\//i.test(tile.linkUrl))).map((tile)=>({...tile,alt:String(tile.alt||'Promotional artwork').slice(0,200)})) : [];
+        const hotspotTable = imageGrid.length ? `<table cellpadding="0" cellspacing="0" border="0" width="600" style="border-collapse:collapse;width:100%;max-width:600px"><tbody>${Array.from(new Set(imageGrid.map((tile)=>tile.row))).sort((a,b)=>a-b).map((row)=>`<tr>${imageGrid.filter((tile)=>tile.row===row).sort((a,b)=>a.col-b.col).map((tile)=>{const safeWidth=Math.max(1,Math.min(600,Math.floor(Number(tile.width))));return `<td width="${safeWidth}" style="padding:0;width:${safeWidth}px;line-height:0;font-size:0;border:0">${tile.linkUrl?`<a href="${escapeHtml(tile.linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tile.alt||'Artwork hotspot')}">`:''}<img src="${escapeHtml(tile.src)}" alt="${escapeHtml(tile.alt||headline||'Promotional artwork')}" width="${safeWidth}" style="display:block;width:${safeWidth}px;max-width:100%;height:auto;border:0;line-height:0;font-size:0"/>${tile.linkUrl?'</a>':''}</td>`}).join('')}</tr>`).join('')}</tbody></table>` : '';
         const image = imageUrl ? imageMode==='hotspots'&&hotspotTable ? hotspotTable : imageMode==='whole'&&/^https?:\/\//i.test(wholeImageUrl) ? `<a href="${escapeHtml(wholeImageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(headline||'Promotional artwork')}" width="600" style="width:100%;max-width:600px;height:auto;border:0;border-radius:10px;display:block;line-height:0;font-size:0"/></a>` : `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(headline||'Promotional artwork')}" width="600" style="width:100%;max-width:600px;height:auto;border:0;border-radius:10px;display:block;line-height:0;font-size:0"/>` : '';
         const body = String(campaign.body_text || '').replace(/\{name\}/gi, name);
         const safeSenderName = String(campaign.sender_name || 'Cordillera School of Digital Arts').replace(/[\"\r\n]/g, '').trim() || 'Cordillera School of Digital Arts';
@@ -64,23 +79,35 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const { error: markError } = await supabase.from('banner_campaign_recipients').update({ status: 'sent', sent_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'processing');
         if (!markError) {
           processed += 1;
-          campaign.sent_count = Number(campaign.sent_count || 0) + 1;
+          const { count: sentCount, error: sentCountError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent');
+          if (sentCountError) throw new Error('Email was sent but campaign progress could not be reconciled.');
+          campaign.sent_count = sentCount || 0;
           remainingToday = Math.max(0, remainingToday - 1);
-          await supabase.from('banner_campaigns').update({ sent_count: campaign.sent_count, last_batch_date: day }).eq('id', campaign.id);
+          const { error: progressError } = await supabase.from('banner_campaigns').update({ sent_count: campaign.sent_count, last_batch_date: day }).eq('id', campaign.id).eq('status', 'sending');
+          if (progressError) throw new Error('Email was sent but campaign progress could not be saved.');
         }
       } catch (error) {
-        await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: error instanceof Error ? error.message.slice(0, 500) : 'SMTP delivery failed' }).eq('id', recipient.id);
+        await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: error instanceof Error ? error.message.slice(0, 500) : 'SMTP delivery failed' }).eq('id', recipient.id).eq('status','processing');
       }
       if (index < (batch || []).length - 1) await new Promise((resolve) => setTimeout(resolve, 350));
     }
-    const { count } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+    const { count, error: queuedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+    if (queuedError) throw new Error('Unable to verify remaining campaign queue.');
     queuedCount = count || 0;
-    const { count: processingCount } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'processing');
+    const { count: processingCount, error: processingError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'processing');
+    if (processingError) throw new Error('Unable to verify in-flight campaign recipients.');
     if (queuedCount === 0 && (processingCount || 0) === 0) {
-      const { count: failedCount } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'failed');
+      const { count: finalSentCount, error: finalSentError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent');
+      if (finalSentError) throw new Error('Unable to reconcile final campaign send count.');
+      const { count: failedCount, error: failedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'failed');
+      if (failedError) throw new Error('Unable to verify campaign failure state.');
       const finalStatus = (failedCount || 0) > 0 ? 'failed' : 'completed';
-      await supabase.from('banner_campaigns').update({ status: finalStatus, sent_count: campaign.sent_count, completed_at: new Date().toISOString() }).eq('id', campaign.id);
+      const { error: finalizeError } = await supabase.from('banner_campaigns').update({ status: finalStatus, sent_count: finalSentCount || 0, completed_at: new Date().toISOString() }).eq('id', campaign.id).eq('status', 'sending');
+      if (finalizeError) throw new Error('Unable to finalize campaign status.');
+    }
+    } finally {
+      await supabase.rpc('release_banner_campaign_lock', { p_campaign_id: campaign.id, p_token: workerToken });
     }
   }
-  return { processed, remainingToday, queuedCount };
+  return { processed, remainingToday, queuedCount, busy: busy && processed === 0 };
 }

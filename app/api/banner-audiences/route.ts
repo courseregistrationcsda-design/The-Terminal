@@ -11,8 +11,13 @@ export async function GET(request: NextRequest) {
   if (detailId) {
     const { data: audience, error: audienceError } = await supabase.from('banner_audiences').select('*').eq('id', detailId).maybeSingle();
     if (audienceError || !audience) return errorResponse('Audience not found.', 404);
-    const { data: contacts, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email,unsubscribed').eq('audience_id', detailId).order('created_at', { ascending: true });
-    if (contactsError) return errorResponse('Unable to load audience contacts.', 500);
+    const contacts: Array<{id:string;name:string|null;email:string;unsubscribed:boolean}> = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data: page, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email,unsubscribed').eq('audience_id', detailId).order('created_at', { ascending: true }).range(offset, offset + 999);
+      if (contactsError) return errorResponse('Unable to load audience contacts.', 500);
+      contacts.push(...(page || []));
+      if (!page || page.length < 1000) break;
+    }
     return NextResponse.json({ audience: { ...audience, contact_count: (contacts || []).filter((contact) => !contact.unsubscribed).length, valid_row_count: (contacts || []).length }, contacts: (contacts || []).map((contact) => ({ name: contact.name || 'Friend', email: contact.email, status: contact.unsubscribed ? 'Unsubscribed' : 'Active' })) });
   }
   const { data, error } = await supabase.from('banner_audiences').select('*').order('created_at', { ascending: false });

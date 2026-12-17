@@ -15,15 +15,17 @@ export async function POST(request: NextRequest) {
   const files = form.getAll('tiles').filter((item): item is File => item instanceof File);
   if (!Array.isArray(manifest) || !manifest.length || manifest.length > 324 || files.length !== manifest.length) return NextResponse.json({ error: 'Image grid must contain between 1 and 324 matching WebP tiles.' }, { status: 400 });
   const output: Array<{ row: number; col: number; width: number; src: string; linkUrl: string; alt: string }> = [];
+  const storedPaths: string[] = [];
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index]; const tile = manifest[index];
-    if (!tile || !Number.isInteger(tile.row) || !Number.isInteger(tile.col) || !Number.isInteger(tile.width) || tile.width < 1 || tile.width > 600 || !validLink(tile.linkUrl) || (tile.alt !== undefined && typeof tile.alt !== 'string')) return NextResponse.json({ error: 'Image grid tile metadata is invalid.' }, { status: 400 });
+    if (!tile || !Number.isInteger(tile.row) || tile.row < 0 || tile.row > 17 || !Number.isInteger(tile.col) || tile.col < 0 || tile.col > 17 || !Number.isInteger(tile.width) || tile.width < 1 || tile.width > 600 || !validLink(tile.linkUrl) || (tile.alt !== undefined && typeof tile.alt !== 'string')) return NextResponse.json({ error: 'Image grid tile metadata is invalid.' }, { status: 400 });
     if (file.type !== 'image/webp' || file.size < 12 || file.size > 2 * 1024 * 1024) return NextResponse.json({ error: 'Every grid tile must be a verified WebP image.' }, { status: 400 });
     const bytes = Buffer.from(await file.arrayBuffer());
     if (!isWebp(bytes)) return NextResponse.json({ error: 'Every grid tile must contain a valid RIFF/WEBP signature.' }, { status: 400 });
     const path = `campaign-grids/${Date.now()}-${crypto.randomUUID()}-${index}.webp`;
     const { error } = await supabase.storage.from('banner-ads').upload(path, bytes, { contentType: 'image/webp', upsert: false });
-    if (error) return NextResponse.json({ error: 'Unable to store compiled image grid.' }, { status: 500 });
+    if (error) { if (storedPaths.length) await supabase.storage.from('banner-ads').remove(storedPaths); return NextResponse.json({ error: 'Unable to store compiled image grid.' }, { status: 500 }); }
+    storedPaths.push(path);
     const { data } = supabase.storage.from('banner-ads').getPublicUrl(path);
     output.push({ row: tile.row, col: tile.col, width: tile.width, src: data.publicUrl, linkUrl: tile.linkUrl, alt: tile.alt || 'Promotional artwork' });
   }
