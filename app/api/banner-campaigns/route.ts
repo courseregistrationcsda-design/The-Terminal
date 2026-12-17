@@ -38,22 +38,22 @@ export async function POST(request: NextRequest) {
     const to = payload.test_email.trim();
     if (!emailPattern.test(to)) return NextResponse.json({ error: 'Enter a valid test email.' }, { status: 400 });
     const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body = String(payload.body_text || '').trim(); const url = String(payload.destination_url || '').trim();
-    if (!subject || !headline || !body || !/^https?:\/\//i.test(url)) return NextResponse.json({ error: 'Complete the subject, headline, body, and valid destination URL first.' }, { status: 400 });
+    if (!subject || !/^https?:\/\//i.test(url)) return NextResponse.json({ error: 'A subject and valid destination URL are required.' }, { status: 400 });
     const greeting = `Hi ${String(payload.preview_name || 'Friend').replace(/[<>]/g, '')},`;
     const image = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? `<a href="${esc(url)}"><img src="${esc(payload.image_url)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/></a>` : '';
-    const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>${esc(greeting)}</p><h1>${esc(headline)}</h1><p>${esc(body).replace(/\n/g, '<br>')}</p><a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(String(payload.cta_label || 'Learn More'))}</a><p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
-    try { const smtp = mailer(sender); await smtp.transport.sendMail({ from: `${sender}`, to, subject: `[TEST PREVIEW] ${subject}`, text: `${greeting}\n\n${headline}\n\n${body}\n\n${url}`, html }); return NextResponse.json({ ok: true, mode: 'test' }); }
+    const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>${esc(greeting)}</p>${headline ? `<h1>${esc(headline)}</h1>` : ''}${body ? `<p>${esc(body).replace(/\n/g, '<br>')}</p>` : ''}<a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(String(payload.cta_label || 'Learn More'))}</a><p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
+    try { const smtp = mailer(sender); const safeSenderName = String(payload.sender_name || 'Cordillera School of Digital Arts').replace(/["\r\n]/g, '').trim() || 'Cordillera School of Digital Arts'; await smtp.transport.sendMail({ from: `"${safeSenderName}" <${sender}>`, to, subject: `[TEST PREVIEW] ${subject}`, text: `${greeting}\n\n${headline}\n\n${body}\n\n${url}`, html }); return NextResponse.json({ ok: true, mode: 'test' }); }
     catch { return NextResponse.json({ error: 'Could not send test email. Check Gmail SMTP configuration.' }, { status: 502 }); }
   }
-  const title = String(payload.title || '').trim(); const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body_text = String(payload.body_text || '').trim(); const destination_url = String(payload.destination_url || '').trim(); const audience_ids = Array.isArray(payload.audience_ids) ? [...new Set(payload.audience_ids.filter((id: unknown) => typeof id === 'string'))] : [];
-  if (!title || !subject || !headline || !body_text || !/^https?:\/\//i.test(destination_url) || audience_ids.length < 1) return NextResponse.json({ error: 'Title, subject, headline, body, valid destination URL, and at least one audience are required.' }, { status: 400 });
+  const subject = String(payload.subject || '').trim(); const title = String(payload.title || '').trim() || subject.slice(0, 60) || 'Email campaign'; const headline = String(payload.headline || '').trim(); const body_text = String(payload.body_text || '').trim(); const destination_url = String(payload.destination_url || '').trim(); const sender_name = String(payload.sender_name || '').replace(/[\r\n]/g, '').trim() || 'Cordillera School of Digital Arts'; const audience_ids = Array.isArray(payload.audience_ids) ? [...new Set(payload.audience_ids.filter((id: unknown) => typeof id === 'string'))] : [];
+  if (!subject || !/^https?:\/\//i.test(destination_url) || audience_ids.length < 1) return NextResponse.json({ error: 'A subject, valid destination URL, and at least one audience are required.' }, { status: 400 });
   const { data: rows, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email').in('audience_id', audience_ids).eq('unsubscribed', false);
   if (contactsError) return NextResponse.json({ error: 'Could not read selected audiences.' }, { status: 500 });
   const unique = new Map<string, { contact_id: string; name: string; email: string }>();
   for (const row of rows || []) { const email = String(row.email || '').trim().toLowerCase(); if (!emailPattern.test(email)) continue; const existing = unique.get(email); const name = String(row.name || 'Friend').trim() || 'Friend'; if (!existing || (existing.name === 'Friend' && name !== 'Friend')) unique.set(email, { contact_id: row.id, name, email }); }
   if (!unique.size) return NextResponse.json({ error: 'Selected audiences contain no eligible contacts.' }, { status: 400 });
   const safeDailyCap = Math.min(Number(payload.daily_cap) || 420, 450); const percent = Math.min(100, Math.max(1, Number(payload.daily_percent) || 70)); const daily_target = unique.size > safeDailyCap ? Math.min(safeDailyCap, Math.ceil(unique.size * percent / 100)) : unique.size;
-  const { data: campaign, error: createError } = await supabase.from('banner_campaigns').insert({ title, subject, headline, body_text, cta_label: String(payload.cta_label || 'Learn More'), destination_url, image_url: payload.image_url || null, sender_email: sender, audience_ids, daily_cap: safeDailyCap, daily_percent: percent, daily_target, total_recipients: unique.size, sent_count: 0, status: 'sending' }).select('*').single();
+  const { data: campaign, error: createError } = await supabase.from('banner_campaigns').insert({ title, subject, headline, body_text, sender_name, cta_label: String(payload.cta_label || 'Learn More'), destination_url, image_url: payload.image_url || null, sender_email: sender, audience_ids, daily_cap: safeDailyCap, daily_percent: percent, daily_target, total_recipients: unique.size, sent_count: 0, status: 'sending' }).select('*').single();
   if (createError || !campaign) return NextResponse.json({ error: 'Could not create campaign.' }, { status: 500 });
   const recipients = [...unique.values()].map((row) => ({ campaign_id: campaign.id, contact_id: row.contact_id, name: row.name, email: row.email, status: 'queued' }));
   const { error: insertError } = await supabase.from('banner_campaign_recipients').insert(recipients);
@@ -70,4 +70,13 @@ export async function PATCH(request: NextRequest) {
   if (error) return NextResponse.json({ error: 'Could not update campaign.' }, { status: 500 });
   if (data.status === 'sending') { try { await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); } catch { /* a later live pulse or cron can continue the batch */ } }
   return NextResponse.json({ campaign: data });
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return unauthorized();
+  const id = request.nextUrl.searchParams.get('id')?.trim();
+  if (!id) return NextResponse.json({ error: 'Campaign id is required.' }, { status: 400 });
+  const { error } = await supabase.from('banner_campaigns').delete().eq('id', id);
+  if (error) return NextResponse.json({ error: 'Could not delete campaign.' }, { status: 500 });
+  return NextResponse.json({ ok: true, deletedId: id });
 }
