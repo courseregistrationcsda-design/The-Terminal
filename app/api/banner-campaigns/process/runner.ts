@@ -28,9 +28,11 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     if (lockError) throw new Error('Unable to acquire campaign dispatch lock.');
     if (!locked) { busy = true; continue; }
     try {
-    const staleBefore = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-    const { error: staleError } = await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: 'Delivery result could not be confirmed after worker interruption; review before retrying.' }).eq('campaign_id', campaign.id).eq('status', 'processing').lt('processing_started_at', staleBefore);
-    if (staleError) throw new Error('Unable to recover interrupted campaign recipients.');
+    const staleBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const uncertainMessage = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.';
+    const { error: staleError } = await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: uncertainMessage }).eq('campaign_id', campaign.id).eq('status', 'processing').lt('processing_started_at', staleBefore);
+    const { error: unstampedError } = await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: uncertainMessage }).eq('campaign_id', campaign.id).eq('status', 'processing').is('processing_started_at', null);
+    if (staleError || unstampedError) throw new Error('Unable to mark interrupted recipients uncertain.');
     const start = new Date(`${day}T00:00:00+08:00`).toISOString();
     const nextDay = new Date(new Date(start).getTime() + 86400000).toISOString();
     const { count: sentToday, error: sentTodayError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent').gte('sent_at', start).lt('sent_at', nextDay);
@@ -48,13 +50,10 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
       const { data: campaignState, error: stateError } = await supabase.from('banner_campaigns').select('status,worker_lock_token').eq('id', campaign.id).maybeSingle();
       if (stateError) throw new Error('Unable to verify campaign state before send.');
       if (!campaignState || campaignState.status !== 'sending' || campaignState.worker_lock_token !== workerToken) break;
-      const { data: claimed, error: claimError } = await supabase.from('banner_campaign_recipients').update({ status: 'processing', processing_started_at: new Date().toISOString() }).eq('id', recipient.id).eq('status', 'queued').select('id').maybeSingle();
-      if (claimError) throw new Error('Unable to claim queued recipient.');
-      if (!claimed) continue;
       if (recipient.contact_id) {
         const { data: contact } = await supabase.from('banner_contacts').select('unsubscribed').eq('id', recipient.contact_id).maybeSingle();
         if (!contact || contact.unsubscribed) {
-          await supabase.from('banner_campaign_recipients').update({ status: 'unsubscribed' }).eq('id', recipient.id);
+          await supabase.from('banner_campaign_recipients').update({ status: 'unsubscribed' }).eq('id', recipient.id).eq('status', 'queued');
           continue;
         }
       }
@@ -75,7 +74,18 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const headlineBlock = headline.trim() ? `<h1 style="font-size:24px">${escapeHtml(headline)}</h1>` : '';
         const bodyBlock = body.trim() ? `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>` : '';
         const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>Hi ${escapeHtml(name)},</p>${headlineBlock}${bodyBlock}<p><a href="${escapeHtml(destination)}" style="display:inline-block;background:#133b70;color:#fff;padding:13px 22px;border-radius:6px;text-decoration:none;font-weight:bold">${escapeHtml(String(campaign.cta_label || 'Learn More'))}</a></p><hr style="border:0;border-top:1px solid #e2e8f0;margin-top:32px"><p style="font-size:12px;color:#64748b">CSDA announcements · <a href="${escapeHtml(unsubscribe)}">Unsubscribe</a></p></div>`;
-        await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text: `Hi ${name},\n\n${headline}\n\n${body}\n\n${campaign.cta_label || 'Learn More'}: ${destination}\n\nUnsubscribe: ${unsubscribe}`, html, headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        const { data: finalCampaignState, error: finalStateError } = await supabase.from('banner_campaigns').select('status').eq('id', campaign.id).maybeSingle();
+        if (finalStateError) throw new Error('Unable to verify campaign status before send.');
+        if (!finalCampaignState || finalCampaignState.status !== 'sending') break;
+        const { data: claimed, error: claimError } = await supabase.from('banner_campaign_recipients').update({ status: 'processing', processing_started_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'queued').select('id').maybeSingle();
+        if (claimError) throw new Error('Unable to claim queued recipient.');
+        if (!claimed) continue;
+        try {
+          await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text: `Hi ${name},\n\n${headline}\n\n${body}\n\n${campaign.cta_label || 'Learn More'}: ${destination}\n\nUnsubscribe: ${unsubscribe}`, html, headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        } catch (sendError) {
+          await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.' }).eq('id', recipient.id).eq('status', 'processing');
+          continue;
+        }
         const { error: markError } = await supabase.from('banner_campaign_recipients').update({ status: 'sent', sent_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'processing');
         if (!markError) {
           processed += 1;
@@ -100,8 +110,9 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
       const { count: finalSentCount, error: finalSentError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent');
       if (finalSentError) throw new Error('Unable to reconcile final campaign send count.');
       const { count: failedCount, error: failedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'failed');
-      if (failedError) throw new Error('Unable to verify campaign failure state.');
-      const finalStatus = (failedCount || 0) > 0 ? 'failed' : 'completed';
+      const { count: uncertainCount, error: uncertainError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'uncertain');
+      if (failedError || uncertainError) throw new Error('Unable to verify campaign failure or uncertain delivery state.');
+      const finalStatus = (failedCount || 0) + (uncertainCount || 0) > 0 ? 'failed' : 'completed';
       const { error: finalizeError } = await supabase.from('banner_campaigns').update({ status: finalStatus, sent_count: finalSentCount || 0, completed_at: new Date().toISOString() }).eq('id', campaign.id).eq('status', 'sending');
       if (finalizeError) throw new Error('Unable to finalize campaign status.');
     }

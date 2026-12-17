@@ -18,13 +18,14 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabase.from('banner_campaigns').select('*').order('created_at', { ascending: false });
   if (error) return NextResponse.json({ error: 'Unable to load campaigns.' }, { status: 500 });
   const campaignsWithCounts = await Promise.all((data || []).map(async (campaign) => {
-    const [queuedResult, failedResult, failureResult] = await Promise.all([
+    const [queuedResult, failedResult, failureResult, uncertainResult] = await Promise.all([
       supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued'),
       supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'failed'),
       supabase.from('banner_campaign_recipients').select('error_message').eq('campaign_id', campaign.id).eq('status', 'failed').not('error_message', 'is', null).limit(1),
+      supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'uncertain'),
     ]);
-    if (queuedResult.error || failedResult.error || failureResult.error) throw new Error('Unable to read campaign recipient counts.');
-    return { ...campaign, queued_count: queuedResult.count || 0, failed_count: failedResult.count || 0, error_reason: failureResult.data?.[0]?.error_message || null };
+    if (queuedResult.error || failedResult.error || failureResult.error || uncertainResult.error) throw new Error('Unable to read campaign recipient counts.');
+    return { ...campaign, queued_count: queuedResult.count || 0, failed_count: failedResult.count || 0, uncertain_count: uncertainResult.count || 0, error_reason: failureResult.data?.[0]?.error_message || null };
   }));
   const audienceIds = (request.nextUrl.searchParams.get('audience_ids') || '').split(',').filter(Boolean);
   let eligibleCount: number | undefined;
@@ -91,11 +92,79 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   if (!isAuthorizedRegistrarRequest(request)) return unauthorized();
   const payload = await request.json().catch(() => null);
-  if (!payload?.id || !['paused', 'sending'].includes(payload.status)) return NextResponse.json({ error: 'Campaign id and paused/sending status required.' }, { status: 400 });
-  const { data, error } = await supabase.from('banner_campaigns').update({ status: payload.status, completed_at: payload.status === 'sending' ? null : undefined }).eq('id', payload.id).select('*').single();
-  if (error) return NextResponse.json({ error: 'Could not update campaign.' }, { status: 500 });
-  if (data.status === 'sending') { try { await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); } catch { /* a later live pulse or cron can continue the batch */ } }
-  return NextResponse.json({ campaign: data });
+  if (!payload?.id) return NextResponse.json({ error: 'Campaign id is required.' }, { status: 400 });
+
+  // Existing pause/resume operation remains separate from editing.
+  if (['paused', 'sending'].includes(payload.status) && payload.title === undefined) {
+    const { data, error } = await supabase.from('banner_campaigns').update({ status: payload.status, completed_at: payload.status === 'sending' ? null : undefined }).eq('id', payload.id).select('*').single();
+    if (error) return NextResponse.json({ error: 'Could not update campaign.' }, { status: 500 });
+    if (data.status === 'sending') { try { await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); } catch { /* a later live pulse or cron can continue the batch */ } }
+    return NextResponse.json({ campaign: data });
+  }
+
+  const { data: existing, error: existingError } = await supabase.from('banner_campaigns').select('id,sent_count,status,image_grid').eq('id', payload.id).maybeSingle();
+  if (existingError) return NextResponse.json({ error: 'Could not load campaign.' }, { status: 500 });
+  if (!existing) return NextResponse.json({ error: 'Campaign not found.' }, { status: 404 });
+  const [sentResult, processingResult, uncertainResult] = await Promise.all([
+    supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', payload.id).eq('status', 'sent'),
+    supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', payload.id).eq('status', 'processing'),
+    supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', payload.id).eq('status', 'uncertain'),
+  ]);
+  if (sentResult.error || processingResult.error || uncertainResult.error) return NextResponse.json({ error: 'Could not verify campaign send history.' }, { status: 500 });
+  if (Number(existing.sent_count || 0) > 0 || (sentResult.count || 0) > 0) return NextResponse.json({ error: 'Campaigns with sent recipients are immutable; duplicate as new instead.' }, { status: 400 });
+  if ((processingResult.count || 0) > 0 || (uncertainResult.count || 0) > 0) return NextResponse.json({ error: 'Campaigns with processing or uncertain deliveries cannot be edited; verify delivery history first.' }, { status: 409 });
+  if (!['draft', 'paused'].includes(existing.status)) return NextResponse.json({ error: 'Only draft or unstarted paused campaigns can be edited.' }, { status: 400 });
+
+  const subject = String(payload.subject || '').trim();
+  const title = String(payload.title || '').trim() || subject.slice(0, 60) || 'Email campaign';
+  const sender = ['courseregistration.csda@gmail.com', 'horizonenrollments.csda@gmail.com'].includes(payload.sender_email) ? payload.sender_email : 'courseregistration.csda@gmail.com';
+  const sender_name = String(payload.sender_name || 'Cordillera School of Digital Arts').replace(/[\r\n]/g, '').trim() || 'Cordillera School of Digital Arts';
+  const destination_url = String(payload.destination_url || '').trim();
+  const audience_ids = Array.isArray(payload.audience_ids) ? [...new Set(payload.audience_ids.filter((id: unknown) => typeof id === 'string'))] : [];
+  const image_link_mode = ['none','whole','hotspots'].includes(payload.image_link_mode) ? payload.image_link_mode : 'none';
+  const whole_image_url = typeof payload.whole_image_url === 'string' ? payload.whole_image_url.trim() : '';
+  const fallback_image_url = typeof payload.fallback_image_url === 'string' ? payload.fallback_image_url.trim() : '';
+  const hotspots = Array.isArray(payload.hotspots) ? payload.hotspots.slice(0, 8) : [];
+  const image_grid = Array.isArray(payload.image_grid) ? payload.image_grid.slice(0, 324) : [];
+  const launchNow = payload.launch_now === true;
+  if (launchNow && (!subject || !/^https?:\/\//i.test(destination_url) || !audience_ids.length)) return NextResponse.json({ error: 'A subject, valid destination URL, and at least one audience are required.' }, { status: 400 });
+  if (launchNow && image_link_mode === 'hotspots' && (!hotspots.length || !image_grid.length || hotspots.some((spot: any) => typeof spot.url !== 'string' || !/^https?:\/\//i.test(spot.url.trim())))) return NextResponse.json({ error: 'Each hotspot needs a valid target URL and compiled image grid.' }, { status: 400 });
+  if (launchNow && image_link_mode === 'whole' && whole_image_url && !/^https?:\/\//i.test(whole_image_url)) return NextResponse.json({ error: 'Image Click URL must be valid.' }, { status: 400 });
+  if (launchNow && fallback_image_url && !/^https?:\/\//i.test(fallback_image_url)) return NextResponse.json({ error: 'Fallback URL must be valid.' }, { status: 400 });
+
+  const fields = { title, subject, headline: String(payload.headline || '').trim(), body_text: String(payload.body_text || '').trim(), cta_label: String(payload.cta_label || 'Learn More'), destination_url, image_url: payload.image_url || null, sender_name, sender_email: sender, audience_ids, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, sent_count: 0, total_recipients: 0 };
+  const { data: saved, error: saveError } = await supabase.from('banner_campaigns').update({ ...fields, status: 'draft', completed_at: null }).eq('id', payload.id).in('status', ['draft', 'paused']).select('*').maybeSingle();
+  if (saveError) return NextResponse.json({ error: 'Could not save campaign changes.' }, { status: 500 });
+  if (!saved) return NextResponse.json({ error: 'Campaign changed state and is no longer editable.' }, { status: 409 });
+  const oldGrid = Array.isArray(existing.image_grid) ? existing.image_grid : [];
+  const { error: deleteRecipientsError } = await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', payload.id);
+  if (deleteRecipientsError) return NextResponse.json({ error: 'Draft saved, but old queued recipients could not be cleared.' }, { status: 500 });
+
+  if (payload.launch_now === true) {
+    const unique = new Map<string, { contact_id: string; name: string; email: string }>();
+    for (let offset = 0; ; offset += 1000) {
+      const { data: rows, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email').in('audience_id', audience_ids).eq('unsubscribed', false).order('id').range(offset, offset + 999);
+      if (contactsError) return NextResponse.json({ error: 'Could not read selected audiences.' }, { status: 500 });
+      for (const row of rows || []) { const email=String(row.email||'').trim().toLowerCase(); if(!emailPattern.test(email))continue; const old=unique.get(email); const name=String(row.name||'Friend').trim()||'Friend'; if(!old||(old.name==='Friend'&&name!=='Friend'))unique.set(email,{contact_id:row.id,name,email}); }
+      if (!rows || rows.length < 1000) break;
+    }
+    if (!unique.size) return NextResponse.json({ error: 'Selected audiences contain no eligible contacts.' }, { status: 400 });
+    const safeDailyCap = Math.min(Number(payload.daily_cap) || 420, 450);
+    const percent = Math.min(100, Math.max(1, Number(payload.daily_percent) || 70));
+    const daily_target = unique.size > safeDailyCap ? Math.min(safeDailyCap, Math.ceil(unique.size * percent / 100)) : unique.size;
+    const queued = [...unique.values()].map((contact) => ({ campaign_id: payload.id, ...contact, status: 'queued' }));
+    for (let offset = 0; offset < queued.length; offset += 500) {
+      const { error: queueError } = await supabase.from('banner_campaign_recipients').insert(queued.slice(offset, offset + 500));
+      if (queueError) { await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', payload.id); return NextResponse.json({ error: 'Could not rebuild queued recipients; campaign remains a draft.' }, { status: 500 }); }
+    }
+    const { data: launched, error: launchError } = await supabase.from('banner_campaigns').update({ status: 'sending', total_recipients: unique.size, daily_cap: safeDailyCap, daily_percent: percent, daily_target }).eq('id', payload.id).eq('status', 'draft').select('*').single();
+    if (launchError || !launched) { await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', payload.id); return NextResponse.json({ error: 'Could not activate updated campaign; it remains a draft.' }, { status: 500 }); }
+    if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid)) await removeCampaignGridFiles(oldGrid);
+    try { await processActiveBannerCampaigns(String(payload.id), request.nextUrl.origin); } catch { /* campaign remains saved and can be continued by a later runner */ }
+    return NextResponse.json({ campaign: launched });
+  }
+  if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid)) await removeCampaignGridFiles(oldGrid);
+  return NextResponse.json({ campaign: saved });
 }
 
 export async function DELETE(request: NextRequest) {
