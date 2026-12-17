@@ -154,7 +154,7 @@ export async function PATCH(request: NextRequest) {
   const cta_label = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
   const destinationIsValid = isValidHttpUrl(destination_url);
   const destinationCanBeBlank = !destination_url && !cta_label;
-  if (launchNow && (!subject || (!destinationIsValid && !destinationCanBeBlank) || !audience_ids.length)) return NextResponse.json({ error: 'A subject, a valid destination URL when CTA text is provided, and at least one audience are required.' }, { status: 400 });
+  if ((!destinationIsValid && !destinationCanBeBlank) || (launchNow && (!subject || !audience_ids.length))) return NextResponse.json({ error: 'A valid destination URL is required when CTA text is provided; launching also requires a subject and at least one audience.' }, { status: 400 });
   const campaignDestinationUrl = destination_url || (cta_label && hasValidHotspotTarget ? hotspots.find((spot: any) => isValidHotspotTarget(spot.url))?.url || '' : '');
   if (launchNow && image_link_mode === 'hotspots' && (!hotspots.some((spot: any) => isValidHotspotTarget(spot.url)) || !image_grid.length || image_grid.some((tile: any) => typeof tile.linkUrl !== 'string' || (tile.linkUrl && !isValidHotspotTarget(tile.linkUrl))))) return NextResponse.json({ error: 'Add at least one hotspot with a valid target URL and compiled image grid.' }, { status: 400 });
   if (launchNow && fallback_image_url && !/^https?:\/\//i.test(fallback_image_url)) return NextResponse.json({ error: 'Fallback URL must be valid.' }, { status: 400 });
