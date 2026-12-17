@@ -22,8 +22,13 @@ export async function POST(request: NextRequest) {
   const storageKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !storageKey) return NextResponse.json({ error: 'Banner image upload failed: Supabase Storage credentials are not configured.' }, { status: 500 });
   const storage = createClient(supabaseUrl, storageKey, { auth: { persistSession: false, autoRefreshToken: false } }).storage;
-  const { error: bucketError } = await storage.createBucket('banner-ads', { public: true });
-  if (bucketError && !/already exists|duplicate/i.test(bucketError.message || '')) return NextResponse.json({ error: `Banner image upload failed: ${bucketError.message || 'Could not ensure storage bucket.'}` }, { status: 502 });
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const { data: bucket, error: lookupError } = await storage.getBucket('banner-ads');
+    if (lookupError || !bucket) {
+      const { error: createError } = await storage.createBucket('banner-ads', { public: true });
+      if (createError && !/already exists|duplicate/i.test(createError.message || '')) return NextResponse.json({ error: `Banner image upload failed: ${createError.message || 'Could not ensure storage bucket.'}` }, { status: 502 });
+    }
+  }
   const { error } = await storage.from('banner-ads').upload(path, imageBuffer, { contentType: 'image/webp', upsert: true });
   if (error) return NextResponse.json({ error: `Banner image upload failed: ${error.message || 'Supabase Storage rejected the file.'}` }, { status: 502 });
   const { data } = storage.from('banner-ads').getPublicUrl(path);

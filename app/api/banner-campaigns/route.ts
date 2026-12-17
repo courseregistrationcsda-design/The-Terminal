@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
     const testCtaLabel = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
     if (!subject || (url ? !isValidHttpUrl(url) : Boolean(testCtaLabel))) return NextResponse.json({ error: 'A subject and a valid destination URL when CTA text is provided are required.' }, { status: 400 });
     const greeting = `Hi ${String(payload.preview_name || 'Friend').replace(/[<>]/g, '')},`;
-    const imageHref = payload.image_link_mode === 'whole' && typeof payload.whole_image_url === 'string' && /^https?:\/\//i.test(payload.whole_image_url.trim()) ? payload.whole_image_url.trim() : url;
+    const imageHref = payload.image_link_mode === 'whole' && typeof payload.whole_image_url === 'string' && isValidHttpUrl(payload.whole_image_url.trim()) ? payload.whole_image_url.trim() : '';
     const previewImageUrl = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? payload.image_url : '';
     const image = previewImageUrl ? `<img src="${esc(previewImageUrl)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/>` : '';
     const linkedImage = previewImageUrl && /^https?:\/\//i.test(imageHref) ? `<a href="${esc(imageHref)}">${image}</a>` : image;
