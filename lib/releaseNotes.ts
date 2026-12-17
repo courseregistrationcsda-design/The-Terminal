@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.2',
-  summary: 'Added The Banner lightweight email ad composer, live link image uploader, and 70%/day multi-day auto-scheduler.'
+  version: '2.8.3',
+  summary: 'Added .webp ad image compression, 3-tab Banner Manager layout, direct CSV-to-campaign selector, live inbox image preview, and campaign completion pop-up.'
 };
