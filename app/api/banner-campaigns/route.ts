@@ -1,0 +1,71 @@
+import { NextRequest, NextResponse } from 'next/server';
+import nodemailer from 'nodemailer';
+import { supabase } from '@/lib/supabase';
+import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+function mailer(sender: string) {
+  const user = process.env.SMTP_USER || process.env.GMAIL_USER; const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
+  if (!user || !pass) throw new Error('Gmail SMTP is not configured.');
+  const port = Number(process.env.SMTP_PORT || 465);
+  return { transport: nodemailer.createTransport({ host: (process.env.SMTP_HOST || 'smtp.gmail.com').replace(/^https?:\/\//i, ''), port, secure: process.env.SMTP_SECURE === 'true' || port === 465, auth: { user, pass } }), from: sender };
+}
+const unauthorized = () => NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+export async function GET(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return unauthorized();
+  const { data, error } = await supabase.from('banner_campaigns').select('*').order('created_at', { ascending: false });
+  if (error) return NextResponse.json({ error: 'Unable to load campaigns.' }, { status: 500 });
+  const campaigns = await Promise.all((data || []).map(async (campaign) => {
+    const { count } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+    return { ...campaign, queued_count: count || 0 };
+  }));
+  const audienceIds = (request.nextUrl.searchParams.get('audience_ids') || '').split(',').filter(Boolean);
+  let eligibleCount: number | undefined;
+  if (audienceIds.length) {
+    const { data: contacts } = await supabase.from('banner_contacts').select('email').in('audience_id', audienceIds).eq('unsubscribed', false);
+    eligibleCount = new Set((contacts || []).map((contact) => String(contact.email).trim().toLowerCase()).filter(Boolean)).size;
+  }
+  return NextResponse.json({ campaigns, ...(eligibleCount === undefined ? {} : { eligibleCount }) });
+}
+export async function POST(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return unauthorized();
+  const payload = await request.json().catch(() => null);
+  if (!payload || typeof payload !== 'object') return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  const sender = ['courseregistration.csda@gmail.com', 'horizonenrollments.csda@gmail.com'].includes(payload.sender_email) ? payload.sender_email : 'courseregistration.csda@gmail.com';
+  if (typeof payload.test_email === 'string' && payload.test_email.trim()) {
+    const to = payload.test_email.trim();
+    if (!emailPattern.test(to)) return NextResponse.json({ error: 'Enter a valid test email.' }, { status: 400 });
+    const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body = String(payload.body_text || '').trim(); const url = String(payload.destination_url || '').trim();
+    if (!subject || !headline || !body || !/^https?:\/\//i.test(url)) return NextResponse.json({ error: 'Complete the subject, headline, body, and valid destination URL first.' }, { status: 400 });
+    const greeting = `Hi ${String(payload.preview_name || 'Maria').replace(/[<>]/g, '')},`;
+    const image = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? `<a href="${esc(url)}"><img src="${esc(payload.image_url)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/></a>` : '';
+    const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>${esc(greeting)}</p><h1>${esc(headline)}</h1><p>${esc(body).replace(/\n/g, '<br>')}</p><a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(String(payload.cta_label || 'Learn More'))}</a><p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
+    try { const smtp = mailer(sender); await smtp.transport.sendMail({ from: `${sender}`, to, subject: `[TEST PREVIEW] ${subject}`, text: `${greeting}\n\n${headline}\n\n${body}\n\n${url}`, html }); return NextResponse.json({ ok: true, mode: 'test' }); }
+    catch { return NextResponse.json({ error: 'Could not send test email. Check Gmail SMTP configuration.' }, { status: 502 }); }
+  }
+  const title = String(payload.title || '').trim(); const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body_text = String(payload.body_text || '').trim(); const destination_url = String(payload.destination_url || '').trim(); const audience_ids = Array.isArray(payload.audience_ids) ? [...new Set(payload.audience_ids.filter((id: unknown) => typeof id === 'string'))] : [];
+  if (!title || !subject || !headline || !body_text || !/^https?:\/\//i.test(destination_url) || audience_ids.length < 1) return NextResponse.json({ error: 'Title, subject, headline, body, valid destination URL, and at least one audience are required.' }, { status: 400 });
+  const { data: rows, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email').in('audience_id', audience_ids).eq('unsubscribed', false);
+  if (contactsError) return NextResponse.json({ error: 'Could not read selected audiences.' }, { status: 500 });
+  const unique = new Map<string, { contact_id: string; name: string; email: string }>();
+  for (const row of rows || []) { const email = String(row.email || '').trim().toLowerCase(); if (!emailPattern.test(email)) continue; const existing = unique.get(email); const name = String(row.name || 'Friend').trim() || 'Friend'; if (!existing || (existing.name === 'Friend' && name !== 'Friend')) unique.set(email, { contact_id: row.id, name, email }); }
+  if (!unique.size) return NextResponse.json({ error: 'Selected audiences contain no eligible contacts.' }, { status: 400 });
+  const safeDailyCap = Math.min(Number(payload.daily_cap) || 420, 450); const percent = Math.min(100, Math.max(1, Number(payload.daily_percent) || 70)); const daily_target = unique.size > safeDailyCap ? Math.min(safeDailyCap, Math.ceil(unique.size * percent / 100)) : unique.size;
+  const { data: campaign, error: createError } = await supabase.from('banner_campaigns').insert({ title, subject, headline, body_text, cta_label: String(payload.cta_label || 'Learn More'), destination_url, image_url: payload.image_url || null, sender_email: sender, audience_ids, daily_cap: safeDailyCap, daily_percent: percent, daily_target, total_recipients: unique.size, sent_count: 0, status: 'sending' }).select('*').single();
+  if (createError || !campaign) return NextResponse.json({ error: 'Could not create campaign.' }, { status: 500 });
+  const recipients = [...unique.values()].map((row) => ({ campaign_id: campaign.id, contact_id: row.contact_id, name: row.name, email: row.email, status: 'queued' }));
+  const { error: insertError } = await supabase.from('banner_campaign_recipients').insert(recipients);
+  if (insertError) { await supabase.from('banner_campaigns').delete().eq('id', campaign.id); return NextResponse.json({ error: 'Could not queue campaign recipients.' }, { status: 500 }); }
+  const origin = request.nextUrl.origin;
+  void fetch(`${origin}/api/banner-campaigns/process`, { method: 'POST', headers: { authorization: `Bearer ${process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''}` } }).catch(() => undefined);
+  return NextResponse.json({ campaign }, { status: 201 });
+}
+export async function PATCH(request: NextRequest) {
+  if (!isAuthorizedRegistrarRequest(request)) return unauthorized();
+  const payload = await request.json().catch(() => null);
+  if (!payload?.id || !['paused', 'sending'].includes(payload.status)) return NextResponse.json({ error: 'Campaign id and paused/sending status required.' }, { status: 400 });
+  const { data, error } = await supabase.from('banner_campaigns').update({ status: payload.status, completed_at: payload.status === 'sending' ? null : undefined }).eq('id', payload.id).select('*').single();
+  if (error) return NextResponse.json({ error: 'Could not update campaign.' }, { status: 500 });
+  if (data.status === 'sending') void fetch(`${request.nextUrl.origin}/api/banner-campaigns/process`, { method: 'POST', headers: { authorization: `Bearer ${process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''}` } }).catch(() => undefined);
+  return NextResponse.json({ campaign: data });
+}
