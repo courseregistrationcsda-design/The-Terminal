@@ -22,13 +22,15 @@ export async function GET(request: NextRequest) {
   }
   const { data, error } = await supabase.from('banner_audiences').select('*').order('created_at', { ascending: false });
   if (error) return errorResponse('Unable to load Banner audiences.', 500);
-  const audiences = await Promise.all((data || []).map(async (audience) => {
-    const [{ count, error: countError }, { data: sampleContacts }] = await Promise.all([
+  const audienceResults = await Promise.all((data || []).map(async (audience) => {
+    const [{ count, error: countError }, { data: sampleContacts, error: sampleError }] = await Promise.all([
       supabase.from('banner_contacts').select('id', { count: 'exact', head: true }).eq('audience_id', audience.id).eq('unsubscribed', false),
       supabase.from('banner_contacts').select('name,email').eq('audience_id', audience.id).eq('unsubscribed', false).order('created_at', { ascending: true }).limit(5),
     ]);
-    return { ...audience, contact_count: countError ? 0 : count || 0, skipped_count: Number(audience.skipped_count || 0), detected_columns: audience.detected_columns || [], sample_contacts: (sampleContacts || []).map((contact) => ({ name: contact.name || 'Friend', email: contact.email })) };
+    return { audience, count, sampleContacts, hasError: Boolean(countError || sampleError) };
   }));
+  if (audienceResults.some((result) => result.hasError)) return errorResponse('Unable to load Banner audience counts.', 500);
+  const audiences = audienceResults.map(({ audience, count, sampleContacts }) => ({ ...audience, contact_count: count || 0, skipped_count: Number(audience.skipped_count || 0), detected_columns: audience.detected_columns || [], sample_contacts: (sampleContacts || []).map((contact) => ({ name: contact.name || 'Friend', email: contact.email })) }));
   return NextResponse.json({ audiences });
 }
 
