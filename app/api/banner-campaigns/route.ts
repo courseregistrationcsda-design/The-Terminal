@@ -5,6 +5,7 @@ import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { processActiveBannerCampaigns, recoverStaleBannerPreparations, recoverStaleBannerRecipients } from './process/runner';
 import { triggerContinuationIfNeeded } from './process/continuation';
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isValidHttpUrl = (value: string) => { try { const parsed = new URL(value); return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname); } catch { return false; } };
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 function mailer(sender: string) {
   const user = process.env.SMTP_USER || process.env.GMAIL_USER; const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
@@ -59,13 +60,15 @@ export async function POST(request: NextRequest) {
     const to = payload.test_email.trim();
     if (!emailPattern.test(to)) return NextResponse.json({ error: 'Enter a valid test email.' }, { status: 400 });
     const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body = String(payload.body_text || '').trim(); const url = String(payload.destination_url || '').trim();
-    if (!subject || !/^https?:\/\//i.test(url)) return NextResponse.json({ error: 'A subject and valid destination URL are required.' }, { status: 400 });
-    const greeting = `Hi ${String(payload.preview_name || 'Friend').replace(/[<>]/g, '')},`;
-    const imageHref = payload.image_link_mode === 'whole' && typeof payload.whole_image_url === 'string' && /^https?:\/\//i.test(payload.whole_image_url.trim()) ? payload.whole_image_url.trim() : url;
-    const image = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? `<a href="${esc(imageHref)}"><img src="${esc(payload.image_url)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/></a>` : '';
     const testCtaLabel = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
-    const testCtaBlock = testCtaLabel ? `<a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(testCtaLabel)}</a>` : '';
-    const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>${esc(greeting)}</p>${headline ? `<h1>${esc(headline)}</h1>` : ''}${body ? `<p>${esc(body).replace(/\n/g, '<br>')}</p>` : ''}${testCtaBlock}<p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
+    if (!subject || (url ? !isValidHttpUrl(url) : Boolean(testCtaLabel))) return NextResponse.json({ error: 'A subject and a valid destination URL when CTA text is provided are required.' }, { status: 400 });
+    const greeting = `Hi ${String(payload.preview_name || 'Friend').replace(/[<>]/g, '')},`;
+    const imageHref = payload.image_link_mode === 'whole' && typeof payload.whole_image_url === 'string' && isValidHttpUrl(payload.whole_image_url.trim()) ? payload.whole_image_url.trim() : '';
+    const previewImageUrl = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? payload.image_url : '';
+    const image = previewImageUrl ? `<img src="${esc(previewImageUrl)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/>` : '';
+    const linkedImage = previewImageUrl && /^https?:\/\//i.test(imageHref) ? `<a href="${esc(imageHref)}">${image}</a>` : image;
+    const testCtaBlock = testCtaLabel && isValidHttpUrl(url) ? `<a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(testCtaLabel)}</a>` : '';
+    const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${linkedImage}<p>${esc(greeting)}</p>${headline ? `<h1>${esc(headline)}</h1>` : ''}${body ? `<p>${esc(body).replace(/\n/g, '<br>')}</p>` : ''}${testCtaBlock}<p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
     try { const smtp = mailer(sender); const safeSenderName = String(payload.sender_name || 'Cordillera School of Digital Arts').replace(/["\r\n]/g, '').trim() || 'Cordillera School of Digital Arts'; await smtp.transport.sendMail({ from: `"${safeSenderName}" <${sender}>`, to, subject: `[TEST PREVIEW] ${subject}`, text: `${greeting}\n\n${headline}\n\n${body}\n\n${url}`, html }); return NextResponse.json({ ok: true, mode: 'test' }); }
     catch { return NextResponse.json({ error: 'Could not send test email. Check Gmail SMTP configuration.' }, { status: 502 }); }
   }
@@ -73,11 +76,12 @@ export async function POST(request: NextRequest) {
   const rejectCampaign = async (message: string, status = 400) => { await removeCampaignGridFiles(image_grid); return NextResponse.json({ error: message }, { status }); };
   if (requestKey) { const { data: existing, error: existingError } = await supabase.from('banner_campaigns').select('*').eq('campaign_request_key', requestKey).maybeSingle(); if (existingError) return NextResponse.json({ error: 'Unable to check previous campaign submission.' }, { status: 500 }); if (existing) { if (existing.status === 'preparing') { const refs = new Set((Array.isArray(existing.image_grid) ? existing.image_grid : []).map((tile: any) => tile?.src)); await removeCampaignGridFiles(image_grid.filter((tile: any) => !refs.has(tile?.src))); return NextResponse.json({ error: 'Campaign preparation is still in progress. Retry after a short wait.' }, { status: 409 }); } const refs = new Set((Array.isArray(existing.image_grid) ? existing.image_grid : []).map((tile: any) => tile?.src)); await removeCampaignGridFiles(image_grid.filter((tile: any) => !refs.has(tile?.src))); return NextResponse.json({ campaign: existing, reused: true }, { status: 200 }); } }
   const hasValidHotspotTarget = image_link_mode === 'hotspots' && hotspots.some((spot: any) => isValidHotspotTarget(spot.url));
-  const destinationIsValid = /^https?:\/\/.+/i.test(destination_url);
-  const destinationCanBeBlank = image_link_mode === 'hotspots' && hasValidHotspotTarget && !destination_url;
-  if (!subject || (!destinationIsValid && !destinationCanBeBlank) || audience_ids.length < 1) return rejectCampaign('A subject, valid destination URL (unless blank in hotspot mode with a valid hotspot target), and at least one audience are required.');
-  const campaignDestinationUrl = destination_url || (hasValidHotspotTarget ? hotspots.find((spot: any) => isValidHotspotTarget(spot.url))?.url || '' : '');
-  if (image_link_mode === 'whole' && !/^https?:\/\//i.test(whole_image_url)) return rejectCampaign('Whole-image links require a valid http:// or https:// URL.');
+  const cta_label = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
+  const destinationIsValid = isValidHttpUrl(destination_url);
+  const destinationCanBeBlank = !destination_url && !cta_label;
+  if (!subject || (!destinationIsValid && !destinationCanBeBlank) || audience_ids.length < 1) return rejectCampaign('A subject, a valid destination URL when CTA text is provided, and at least one audience are required.');
+  const campaignDestinationUrl = destination_url || (cta_label && hasValidHotspotTarget ? hotspots.find((spot: any) => isValidHotspotTarget(spot.url))?.url || '' : '');
+  if (image_link_mode === 'whole' && whole_image_url && !isValidHttpUrl(whole_image_url)) return rejectCampaign('Whole-image links require a valid http:// or https:// URL.');
   if (image_link_mode === 'hotspots' && (typeof payload.image_url !== 'string' || !payload.image_url.startsWith('https://') || !/\.webp(?:$|\?)/i.test(payload.image_url))) return rejectCampaign('Hotspot links require uploaded .webp artwork.');
   if (image_link_mode === 'hotspots' && (!hotspots.some((spot: any) => isValidHotspotTarget(spot.url)) || image_grid.length === 0 || image_grid.some((tile: any) => typeof tile.src !== 'string' || !tile.src.startsWith(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/banner-ads/campaign-grids/`) || !/\.webp(?:$|\?)/i.test(tile.src) || typeof tile.linkUrl !== 'string' || (tile.linkUrl && !isValidHotspotTarget(tile.linkUrl))))) return rejectCampaign('At least one valid hotspot and its compiled WebP grid are required.');
   if (fallback_image_url && !/^https?:\/\//i.test(fallback_image_url)) return rejectCampaign('Fallback URL must begin with http:// or https://.');
@@ -91,7 +95,7 @@ export async function POST(request: NextRequest) {
   }
   if (!unique.size) { await removeCampaignGridFiles(image_grid); return NextResponse.json({ error: 'Selected audiences contain no eligible contacts.' }, { status: 400 }); }
   const safeDailyCap = Math.min(Number(payload.daily_cap) || 420, 450); const percent = Math.min(100, Math.max(1, Number(payload.daily_percent) || 70)); const daily_target = unique.size > safeDailyCap ? Math.min(safeDailyCap, Math.ceil(unique.size * percent / 100)) : unique.size;
-  const { data: campaign, error: createError } = await supabase.from('banner_campaigns').insert({ title, subject, headline, body_text, sender_name, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, cta_label: typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More', destination_url: campaignDestinationUrl, image_url: payload.image_url || null, sender_email: sender, audience_ids, campaign_request_key: requestKey, daily_cap: safeDailyCap, daily_percent: percent, daily_target, total_recipients: unique.size, sent_count: 0, status: 'preparing' }).select('*').single();
+  const { data: campaign, error: createError } = await supabase.from('banner_campaigns').insert({ title, subject, headline, body_text, sender_name, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, cta_label, destination_url: campaignDestinationUrl, image_url: payload.image_url || null, sender_email: sender, audience_ids, campaign_request_key: requestKey, daily_cap: safeDailyCap, daily_percent: percent, daily_target, total_recipients: unique.size, sent_count: 0, status: 'preparing' }).select('*').single();
   if (createError || !campaign) { if (requestKey) { const { data: previous } = await supabase.from('banner_campaigns').select('*').eq('campaign_request_key', requestKey).maybeSingle(); if (previous) { if (previous.status === 'preparing') { const refs = new Set((Array.isArray(previous.image_grid) ? previous.image_grid : []).map((tile: any) => tile?.src)); await removeCampaignGridFiles(image_grid.filter((tile: any) => !refs.has(tile?.src))); return NextResponse.json({ error: 'Campaign preparation is still in progress. Retry after a short wait.' }, { status: 409 }); } const refs = new Set((Array.isArray(previous.image_grid) ? previous.image_grid : []).map((tile: any) => tile?.src)); await removeCampaignGridFiles(image_grid.filter((tile: any) => !refs.has(tile?.src))); return NextResponse.json({ campaign: previous, reused: true }, { status: 200 }); } } await removeCampaignGridFiles(image_grid); return NextResponse.json({ error: 'Could not create campaign.' }, { status: 500 }); }
   const recipients = [...unique.values()].map((row) => ({ campaign_id: campaign.id, contact_id: row.contact_id, name: row.name, email: row.email, status: 'queued' }));
   let insertFailed = false;
@@ -147,14 +151,15 @@ export async function PATCH(request: NextRequest) {
   const image_grid = Array.isArray(payload.image_grid) ? payload.image_grid.slice(0, 324) : [];
   const launchNow = payload.launch_now === true;
   const hasValidHotspotTarget = image_link_mode === 'hotspots' && hotspots.some((spot: any) => isValidHotspotTarget(spot.url));
-  const destinationIsValid = /^https?:\/\/.+/i.test(destination_url);
-  const destinationCanBeBlank = image_link_mode === 'hotspots' && hasValidHotspotTarget && !destination_url;
-  if (launchNow && (!subject || (!destinationIsValid && !destinationCanBeBlank) || !audience_ids.length)) return NextResponse.json({ error: 'A subject, valid destination URL (unless blank in hotspot mode with a valid hotspot target), and at least one audience are required.' }, { status: 400 });
-  const campaignDestinationUrl = destination_url || (hasValidHotspotTarget ? hotspots.find((spot: any) => isValidHotspotTarget(spot.url))?.url || '' : '');
+  const cta_label = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
+  const destinationIsValid = isValidHttpUrl(destination_url);
+  const destinationCanBeBlank = !destination_url && !cta_label;
+  if ((!destinationIsValid && !destinationCanBeBlank) || (launchNow && (!subject || !audience_ids.length))) return NextResponse.json({ error: 'A valid destination URL is required when CTA text is provided; launching also requires a subject and at least one audience.' }, { status: 400 });
+  const campaignDestinationUrl = destination_url || (cta_label && hasValidHotspotTarget ? hotspots.find((spot: any) => isValidHotspotTarget(spot.url))?.url || '' : '');
   if (launchNow && image_link_mode === 'hotspots' && (!hotspots.some((spot: any) => isValidHotspotTarget(spot.url)) || !image_grid.length || image_grid.some((tile: any) => typeof tile.linkUrl !== 'string' || (tile.linkUrl && !isValidHotspotTarget(tile.linkUrl))))) return NextResponse.json({ error: 'Add at least one hotspot with a valid target URL and compiled image grid.' }, { status: 400 });
   if (launchNow && fallback_image_url && !/^https?:\/\//i.test(fallback_image_url)) return NextResponse.json({ error: 'Fallback URL must be valid.' }, { status: 400 });
 
-  const fields = { title, subject, headline: String(payload.headline || '').trim(), body_text: String(payload.body_text || '').trim(), cta_label: typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More', destination_url: campaignDestinationUrl, image_url: payload.image_url || null, sender_name, sender_email: sender, audience_ids, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, sent_count: 0, total_recipients: 0 };
+  const fields = { title, subject, headline: String(payload.headline || '').trim(), body_text: String(payload.body_text || '').trim(), cta_label, destination_url: campaignDestinationUrl, image_url: payload.image_url || null, sender_name, sender_email: sender, audience_ids, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, sent_count: 0, total_recipients: 0 };
   const { data: saved, error: saveError } = await supabase.from('banner_campaigns').update({ ...fields, image_grid: launchNow ? [] : image_grid, status: 'draft', completed_at: null }).eq('id', payload.id).in('status', ['draft', 'paused']).select('*').maybeSingle();
   if (saveError) return NextResponse.json({ error: 'Could not save campaign changes.' }, { status: 500 });
   if (!saved) return NextResponse.json({ error: 'Campaign changed state and is no longer editable.' }, { status: 409 });
