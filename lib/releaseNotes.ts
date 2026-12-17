@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.9',
-  summary: 'Fixed Preflight Confirm & Launch Now handoff so campaigns with omitted optional fields launch and appear immediately in Campaigns & CSV Lists.'
+  version: '2.8.10',
+  summary: 'Fixed banner-ads storage RLS upload permissions for .webp images and allowed blank Live destination URL when CTA button is omitted.'
 };
