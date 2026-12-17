@@ -59,7 +59,8 @@ export async function POST(request: NextRequest) {
     const subject = String(payload.subject || '').trim(); const headline = String(payload.headline || '').trim(); const body = String(payload.body_text || '').trim(); const url = String(payload.destination_url || '').trim();
     if (!subject || !/^https?:\/\//i.test(url)) return NextResponse.json({ error: 'A subject and valid destination URL are required.' }, { status: 400 });
     const greeting = `Hi ${String(payload.preview_name || 'Friend').replace(/[<>]/g, '')},`;
-    const image = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? `<img src="${esc(payload.image_url)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/>` : '';
+    const imageHref = payload.image_link_mode === 'whole' && typeof payload.whole_image_url === 'string' && /^https?:\/\//i.test(payload.whole_image_url.trim()) ? payload.whole_image_url.trim() : url;
+    const image = typeof payload.image_url === 'string' && payload.image_url.startsWith('https://') ? `<a href="${esc(imageHref)}"><img src="${esc(payload.image_url)}" alt="${esc(headline)}" style="width:100%;max-width:600px;height:auto;border-radius:10px;display:block"/></a>` : '';
     const testCtaLabel = typeof payload.cta_label === 'string' ? payload.cta_label.trim() : 'Learn More';
     const testCtaBlock = testCtaLabel ? `<a href="${esc(url)}" style="display:inline-block;background:#133b70;color:white;padding:13px 22px;border-radius:6px;text-decoration:none">${esc(testCtaLabel)}</a>` : '';
     const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>${esc(greeting)}</p>${headline ? `<h1>${esc(headline)}</h1>` : ''}${body ? `<p>${esc(body).replace(/\n/g, '<br>')}</p>` : ''}${testCtaBlock}<p style="font-size:12px;color:#64748b">Test preview · CSDA announcement emails</p></div>`;
@@ -111,6 +112,8 @@ export async function PATCH(request: NextRequest) {
     if (data.status === 'sending') { try { const dispatch = await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); triggerContinuationIfNeeded(dispatch, request.nextUrl.origin, String(data.id)); } catch { /* a later live pulse or cron can continue the batch */ } }
     return NextResponse.json({ campaign: data });
   }
+
+  if (payload.image_url !== undefined && payload.image_url !== null && payload.image_url !== '') { if (typeof payload.image_url !== 'string') return NextResponse.json({ error: 'Banner artwork must be a valid .webp URL.' }, { status: 400 }); try { const artworkUrl = new URL(payload.image_url); if (!['http:', 'https:'].includes(artworkUrl.protocol) || !artworkUrl.pathname.toLowerCase().endsWith('.webp')) return NextResponse.json({ error: 'Banner artwork must be a valid .webp URL.' }, { status: 400 }); } catch { return NextResponse.json({ error: 'Banner artwork must be a valid .webp URL.' }, { status: 400 }); } }
 
   const { data: existing, error: existingError } = await supabase.from('banner_campaigns').select('id,sent_count,status,image_grid').eq('id', payload.id).maybeSingle();
   if (existingError) return NextResponse.json({ error: 'Could not load campaign.' }, { status: 500 });
