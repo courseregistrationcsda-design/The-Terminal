@@ -4,6 +4,20 @@ import { supabase } from '@/lib/supabase';
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const manilaDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
 const PREPARATION_INTERRUPTED = 'Campaign preparation was interrupted before sending started. You can safely delete or recreate it.';
+const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+async function markRecipientSentWithRetry(client: typeof supabase, recipientId: string, sentAtIso: string) {
+  const retryDelays = [150, 400];
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await sleep(retryDelays[attempt - 1]);
+    const { data, error } = await client.from('banner_campaign_recipients').update({ status: 'sent', sent_at: sentAtIso, error_message: null }).eq('id', recipientId).eq('status', 'processing').select('id').maybeSingle();
+    if (!error && data) return true;
+    if (!error && !data) {
+      const { data: current, error: readError } = await client.from('banner_campaign_recipients').select('status').eq('id', recipientId).maybeSingle();
+      if (!readError && current?.status === 'sent') return true;
+    }
+  }
+  return false;
+}
 async function reconcileCampaignSentCount(campaignId: string) {
   const { count, error: countError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaignId).eq('status', 'sent');
   if (countError) throw new Error('Unable to reconcile campaign sent count.');
@@ -41,6 +55,15 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     const { data: locked, error: lockError } = await supabase.rpc('try_lock_banner_campaign', { p_campaign_id: campaign.id, p_token: workerToken });
     if (lockError) throw new Error('Unable to acquire campaign dispatch lock.');
     if (!locked) { busy = true; continue; }
+    const pendingSentReconciliations: Array<{ recipientId: string; sentAt: string }> = [];
+    const flushPendingSentReconciliations = async () => {
+      for (const pending of [...pendingSentReconciliations]) {
+        await sleep(900);
+        if (await markRecipientSentWithRetry(supabase, pending.recipientId, pending.sentAt)) {
+          pendingSentReconciliations.splice(pendingSentReconciliations.indexOf(pending), 1);
+        }
+      }
+    };
     try {
     const start = new Date(`${day}T00:00:00+08:00`).toISOString();
     const nextDay = new Date(new Date(start).getTime() + 86400000).toISOString();
@@ -104,13 +127,11 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
           continue;
         }
         remainingToday = Math.max(0, remainingToday - 1);
-        const { error: markError } = await supabase.from('banner_campaign_recipients').update({ status: 'sent', sent_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'processing');
-        if (!markError) {
-          processed += 1;
-          campaign.sent_count = await reconcileCampaignSentCount(campaign.id);
-          const { error: progressError } = await supabase.from('banner_campaigns').update({ last_batch_date: day }).eq('id', campaign.id);
-          if (progressError) throw new Error('Email was sent but campaign progress date could not be saved.');
-        }
+        const sentAt = new Date().toISOString();
+        if (!(await markRecipientSentWithRetry(supabase, recipient.id, sentAt))) pendingSentReconciliations.push({ recipientId: recipient.id, sentAt });
+        processed += 1;
+        const { error: progressError } = await supabase.from('banner_campaigns').update({ last_batch_date: day }).eq('id', campaign.id);
+        if (progressError) throw new Error('Email was sent but campaign progress date could not be saved.');
       } catch (error) {
         await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: error instanceof Error ? error.message.slice(0, 500) : 'SMTP delivery failed' }).eq('id', recipient.id).eq('status','processing');
       }
@@ -121,6 +142,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
       queuedCount = remainingQueued || 0;
       hasMoreQueued = queuedCount > 0 && queuedCount < queuedAtBatchStart;
     }
+    await flushPendingSentReconciliations();
     const { count, error: queuedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
     if (queuedError) throw new Error('Unable to verify remaining campaign queue.');
     queuedCount = count || 0;
@@ -138,6 +160,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     }
     } finally {
       try {
+        await flushPendingSentReconciliations();
         await reconcileCampaignSentCount(campaign.id);
       } finally {
         await supabase.rpc('release_banner_campaign_lock', { p_campaign_id: campaign.id, p_token: workerToken });
