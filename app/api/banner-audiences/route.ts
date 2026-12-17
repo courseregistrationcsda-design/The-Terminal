@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     if (audienceError || !audience) return errorResponse('Audience not found.', 404);
     const contacts: Array<{id:string;name:string|null;email:string;unsubscribed:boolean}> = [];
     for (let offset = 0; ; offset += 1000) {
-      const { data: page, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email,unsubscribed').eq('audience_id', detailId).order('created_at', { ascending: true }).range(offset, offset + 999);
+      const { data: page, error: contactsError } = await supabase.from('banner_contacts').select('id,name,email,unsubscribed').eq('audience_id', detailId).order('created_at', { ascending: true }).order('id', { ascending: true }).range(offset, offset + 999);
       if (contactsError) return errorResponse('Unable to load audience contacts.', 500);
       contacts.push(...(page || []));
       if (!page || page.length < 1000) break;

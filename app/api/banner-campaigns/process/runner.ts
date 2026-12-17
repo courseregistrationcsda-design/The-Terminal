@@ -3,6 +3,9 @@ import { supabase } from '@/lib/supabase';
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const manilaDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+const PREPARATION_INTERRUPTED = 'Campaign preparation was interrupted before sending started. You can safely delete or recreate it.';
+export async function recoverStaleBannerPreparations() { const cutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString(); const { error } = await supabase.from('banner_campaigns').update({ status: 'failed', preparation_error: PREPARATION_INTERRUPTED, completed_at: new Date().toISOString(), campaign_request_key: null }).eq('status', 'preparing').lt('created_at', cutoff); if (error) throw new Error('Unable to recover interrupted Banner campaign preparation.'); }
+export async function recoverStaleBannerRecipients() { const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString(); const message = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.'; const [stale, unstamped] = await Promise.all([supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').lt('processing_started_at', cutoff), supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').is('processing_started_at', null)]); if (stale.error || unstamped.error) throw new Error('Unable to mark interrupted recipients uncertain.'); }
 function createMailer() {
   const user = process.env.SMTP_USER || process.env.GMAIL_USER;
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
@@ -12,6 +15,8 @@ function createMailer() {
 }
 
 export async function processActiveBannerCampaigns(targetCampaignId?: string, origin?: string) {
+  await recoverStaleBannerPreparations();
+  await recoverStaleBannerRecipients();
   const day = manilaDate();
   let processed = 0;
   let remainingToday = 0;
@@ -21,37 +26,39 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
   const { data: campaigns, error } = targetCampaignId ? await query.eq('id', targetCampaignId) : await query;
   if (error) throw new Error('Unable to load sending campaigns.');
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || (origin?.startsWith('https://') ? origin : 'https://theterminal-lake.vercel.app');
+  const runnerDeadline = Date.now() + 45_000;
 
   for (const campaign of campaigns || []) {
+    if (Date.now() >= runnerDeadline) break;
     const workerToken = crypto.randomUUID();
     const { data: locked, error: lockError } = await supabase.rpc('try_lock_banner_campaign', { p_campaign_id: campaign.id, p_token: workerToken });
     if (lockError) throw new Error('Unable to acquire campaign dispatch lock.');
     if (!locked) { busy = true; continue; }
     try {
-    const staleBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-    const uncertainMessage = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.';
-    const { error: staleError } = await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: uncertainMessage }).eq('campaign_id', campaign.id).eq('status', 'processing').lt('processing_started_at', staleBefore);
-    const { error: unstampedError } = await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: uncertainMessage }).eq('campaign_id', campaign.id).eq('status', 'processing').is('processing_started_at', null);
-    if (staleError || unstampedError) throw new Error('Unable to mark interrupted recipients uncertain.');
     const start = new Date(`${day}T00:00:00+08:00`).toISOString();
     const nextDay = new Date(new Date(start).getTime() + 86400000).toISOString();
     const { count: sentToday, error: sentTodayError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent').gte('sent_at', start).lt('sent_at', nextDay);
-    if (sentTodayError) throw new Error('Unable to check campaign daily send quota.');
-    remainingToday = Math.max(0, Number(campaign.daily_target || 0) - (sentToday || 0));
+    const { count: uncertainToday, error: uncertainTodayError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'uncertain').gte('processing_started_at', start).lt('processing_started_at', nextDay);
+    if (sentTodayError || uncertainTodayError) throw new Error('Unable to check campaign daily send quota.');
+    remainingToday = Math.max(0, Number(campaign.daily_target || 0) - (sentToday || 0) - (uncertainToday || 0));
     const { count: queuedBefore, error: queuedBeforeError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
     if (queuedBeforeError) throw new Error('Unable to check queued campaign recipients.');
     queuedCount = queuedBefore || 0;
-    const limit = Math.min(remainingToday, 20);
-    const { data: batch, error: batchError } = limit > 0 ? await supabase.from('banner_campaign_recipients').select('id,contact_id,name,email').eq('campaign_id', campaign.id).eq('status', 'queued').order('id').limit(limit) : { data: [], error: null };
-    if (batchError) throw new Error('Unable to load queued campaign recipients.');
     let transport: nodemailer.Transporter | null = null;
-    for (let index = 0; index < (batch || []).length; index += 1) {
+    let hasMoreQueued = queuedCount > 0;
+    while (hasMoreQueued && remainingToday > 0 && Date.now() < runnerDeadline) {
+      const queuedAtBatchStart = queuedCount;
+      const { data: batch, error: batchError } = await supabase.from('banner_campaign_recipients').select('id,contact_id,name,email').eq('campaign_id', campaign.id).eq('status', 'queued').order('id').limit(Math.min(remainingToday, 20));
+      if (batchError) throw new Error('Unable to load queued campaign recipients.');
+      if (!batch?.length) break;
+      for (let index = 0; index < batch.length; index += 1) {
       const recipient = batch![index];
       const { data: campaignState, error: stateError } = await supabase.from('banner_campaigns').select('status,worker_lock_token').eq('id', campaign.id).maybeSingle();
       if (stateError) throw new Error('Unable to verify campaign state before send.');
       if (!campaignState || campaignState.status !== 'sending' || campaignState.worker_lock_token !== workerToken) break;
       if (recipient.contact_id) {
-        const { data: contact } = await supabase.from('banner_contacts').select('unsubscribed').eq('id', recipient.contact_id).maybeSingle();
+        const { data: contact, error: contactError } = await supabase.from('banner_contacts').select('unsubscribed').eq('id', recipient.contact_id).maybeSingle();
+        if (contactError) throw new Error('Unable to verify recipient subscription status.');
         if (!contact || contact.unsubscribed) {
           await supabase.from('banner_campaign_recipients').update({ status: 'unsubscribed' }).eq('id', recipient.id).eq('status', 'queued');
           continue;
@@ -80,26 +87,34 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const { data: claimed, error: claimError } = await supabase.from('banner_campaign_recipients').update({ status: 'processing', processing_started_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'queued').select('id').maybeSingle();
         if (claimError) throw new Error('Unable to claim queued recipient.');
         if (!claimed) continue;
+        const { data: sendState, error: sendStateError } = await supabase.from('banner_campaigns').select('status').eq('id', campaign.id).maybeSingle();
+        if (sendStateError) { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); throw new Error('Unable to verify campaign status before sending.'); }
+        if (!sendState || sendState.status !== 'sending') { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); break; }
         try {
           await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text: `Hi ${name},\n\n${headline}\n\n${body}\n\n${campaign.cta_label || 'Learn More'}: ${destination}\n\nUnsubscribe: ${unsubscribe}`, html, headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
         } catch (sendError) {
           await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.' }).eq('id', recipient.id).eq('status', 'processing');
           continue;
         }
+        remainingToday = Math.max(0, remainingToday - 1);
         const { error: markError } = await supabase.from('banner_campaign_recipients').update({ status: 'sent', sent_at: new Date().toISOString(), error_message: null }).eq('id', recipient.id).eq('status', 'processing');
         if (!markError) {
           processed += 1;
           const { count: sentCount, error: sentCountError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'sent');
           if (sentCountError) throw new Error('Email was sent but campaign progress could not be reconciled.');
           campaign.sent_count = sentCount || 0;
-          remainingToday = Math.max(0, remainingToday - 1);
-          const { error: progressError } = await supabase.from('banner_campaigns').update({ sent_count: campaign.sent_count, last_batch_date: day }).eq('id', campaign.id).eq('status', 'sending');
+          const { error: progressError } = await supabase.from('banner_campaigns').update({ sent_count: campaign.sent_count, last_batch_date: day }).eq('id', campaign.id);
           if (progressError) throw new Error('Email was sent but campaign progress could not be saved.');
         }
       } catch (error) {
         await supabase.from('banner_campaign_recipients').update({ status: 'failed', error_message: error instanceof Error ? error.message.slice(0, 500) : 'SMTP delivery failed' }).eq('id', recipient.id).eq('status','processing');
       }
-      if (index < (batch || []).length - 1) await new Promise((resolve) => setTimeout(resolve, 350));
+        if (index < batch.length - 1) await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      const { count: remainingQueued, error: remainingQueuedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
+      if (remainingQueuedError) throw new Error('Unable to verify remaining campaign queue.');
+      queuedCount = remainingQueued || 0;
+      hasMoreQueued = queuedCount > 0 && queuedCount < queuedAtBatchStart;
     }
     const { count, error: queuedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
     if (queuedError) throw new Error('Unable to verify remaining campaign queue.');
