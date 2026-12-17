@@ -45,11 +45,11 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   const [subject, setSubject] = useState(''); const [headline, setHeadline] = useState(''); const [bodyText, setBodyText] = useState('');
   const [destination, setDestination] = useState(''); const [cta, setCta] = useState('Learn More'); const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null); const selectedImageFileRef = useRef<File | null>(null); const uploadPromiseRef = useRef<{ file: File; promise: Promise<string> } | null>(null); const [previewImageUrl, setPreviewImageUrl] = useState(''); const [uploadedImageUrl, setUploadedImageUrl] = useState(''); const [compressionBadge, setCompressionBadge] = useState(''); const [isUploadingImage, setIsUploadingImage] = useState(false); const imageUrl = uploadedImageUrl || previewImageUrl;
   const [imageLinkMode,setImageLinkMode]=useState<'none'|'whole'|'hotspots'>('none'); const [wholeImageUrl,setWholeImageUrl]=useState(''); const [fallbackImageUrl,setFallbackImageUrl]=useState(''); const [hotspots,setHotspots]=useState<Hotspot[]>([]); const [selectedHotspotId,setSelectedHotspotId]=useState(''); const [hideHotspotOverlay,setHideHotspotOverlay]=useState(false); const [imageGrid,setImageGrid]=useState<ImageTile[]>([]); const artworkRef=useRef<HTMLDivElement|null>(null); const hotspotDragRef=useRef<{id:string;mode:'move'|'resize';startX:number;startY:number;initial:Hotspot;box:DOMRect}|null>(null);
-  const [selectedAudienceIds, setSelectedAudienceIds] = useState<string[]>([]); const [missingFields, setMissingFields] = useState<string[]>([]); const [dedupedCount, setDedupedCount] = useState(0); const [previewRecipientIndex, setPreviewRecipientIndex] = useState(0); const [isLaunching, setIsLaunching] = useState(false); const launchRequestKeyRef=useRef(''); const selectionVersionRef=useRef(0); const campaignListVersionRef=useRef(0);
+  const [selectedAudienceIds, setSelectedAudienceIds] = useState<string[]>([]); const [missingFields, setMissingFields] = useState<string[]>([]); const [dedupedCount, setDedupedCount] = useState(0); const [previewRecipientIndex, setPreviewRecipientIndex] = useState(0); const [isLaunching, setIsLaunching] = useState(false); const launchRequestKeyRef=useRef(''); const selectionVersionRef=useRef(0); const campaignListVersionRef=useRef(0); const recentlyLaunchedCampaignIdsRef=useRef(new Set<string>());
   useEffect(() => () => { if (previewImageUrl.startsWith('blob:')) URL.revokeObjectURL(previewImageUrl); }, [previewImageUrl]);
   const load = useCallback(async () => {
     const requestVersion = ++campaignListVersionRef.current;
-    try { const [response, campaignResponse] = await Promise.all([fetch('/api/banner-audiences'), fetch('/api/banner-campaigns')]); const result = await response.json(); const campaignResult = await campaignResponse.json(); if (response.ok && requestVersion === campaignListVersionRef.current) setAudiences(result.audiences || []); if (campaignResponse.ok) { const nextCampaigns = campaignResult.campaigns || []; if (requestVersion === campaignListVersionRef.current) setCampaigns(nextCampaigns); return nextCampaigns.some((campaign: Campaign) => campaign.status === 'sending'); } } catch { /* keep current view */ }
+    try { const [response, campaignResponse] = await Promise.all([fetch('/api/banner-audiences'), fetch('/api/banner-campaigns')]); const result = await response.json(); const campaignResult = await campaignResponse.json(); if (response.ok && requestVersion === campaignListVersionRef.current) setAudiences(result.audiences || []); if (campaignResponse.ok) { const nextCampaigns = campaignResult.campaigns || []; if (requestVersion === campaignListVersionRef.current) setCampaigns((current) => { const incomingIds = new Set<string>((nextCampaigns as Campaign[]).map((campaign) => campaign.id)); for (const id of incomingIds) recentlyLaunchedCampaignIdsRef.current.delete(id); const acceptedButMissing = current.filter((campaign) => recentlyLaunchedCampaignIdsRef.current.has(campaign.id) && !incomingIds.has(campaign.id)); return [...nextCampaigns, ...acceptedButMissing]; }); return nextCampaigns.some((campaign: Campaign) => campaign.status === 'sending'); } } catch { /* keep current view */ }
     return false;
   }, []);
   const hasActiveCampaign = campaigns.some((campaign) => campaign.status === 'sending');
@@ -88,10 +88,13 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   const activePreviewRecipient = previewRecipients.length ? previewRecipients[previewRecipientIndex % previewRecipients.length] : { name: 'Friend', email: '' };
   const validSenders = ['courseregistration.csda@gmail.com','horizonenrollments.csda@gmail.com'];
   const normalizeHotspotUrl = (value: string) => { const url = value.trim(); if (!url || /^https?:\/\//i.test(url) || /^[a-z][a-z0-9+.-]*:/i.test(url)) return url; const bareDomain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#].*)?$/i; return bareDomain.test(url) ? `https://${url}` : url; };
-  const isValidHotspotUrl = (value: string) => { if (!/^https?:\/\/.+/i.test(value)) return false; try { const parsed = new URL(value); return ['http:', 'https:'].includes(parsed.protocol) && Boolean(parsed.hostname.includes('.')); } catch { return false; } };
+  const isValidHotspotUrl = (value: string) => { if (!/^https:\/\/.+/i.test(value)) return false; try { const parsed = new URL(value); return parsed.protocol === 'https:' && Boolean(parsed.hostname.includes('.')); } catch { return false; } };
   const hasArtwork = Boolean(uploadedImageUrl || selectedImageFile || previewImageUrl);
   const normalizedHotspots = hotspots.map((spot) => ({ ...spot, url: normalizeHotspotUrl(spot.url) }));
   const hasValidHotspotTarget = normalizedHotspots.some((spot) => isValidHotspotUrl(spot.url));
+  const launchDraftSignature = JSON.stringify({ title, sender, senderName, subject, headline, bodyText, cta, destination, selectedAudienceIds, imageLinkMode, wholeImageUrl, fallbackImageUrl, hotspots: normalizedHotspots, editingCampaignId, selectedImageFile: selectedImageFile ? `${selectedImageFile.name}:${selectedImageFile.size}:${selectedImageFile.lastModified}` : '' });
+  const launchDraftSignatureRef = useRef(launchDraftSignature);
+  launchDraftSignatureRef.current = launchDraftSignature;
   const requiredMissing = [!validSenders.includes(sender) && 'valid Sender Gmail', !subject.trim() && 'Email Subject', !(/^https?:\/\/.+/i.test(destination.trim()) || (imageLinkMode==='hotspots' && hasValidHotspotTarget && !destination.trim())) && 'valid Destination URL', (selectedAudienceIds.length < 1 || selectedValidRecipientCount < 1) && 'at least 1 CSV list with active recipients', imageLinkMode==='hotspots' && (!hasArtwork || !hasValidHotspotTarget) && 'artwork and at least one hotspot with a valid Target URL', fallbackImageUrl.trim() && !/^https?:\/\//i.test(fallbackImageUrl.trim()) && 'valid Background / Fallback URL'].filter(Boolean) as string[];
   async function launch() {
     if (isLaunching) return;
@@ -101,13 +104,15 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
   }
   async function executeCampaignLaunch() {
     if (isLaunching) return;
+    const launchSnapshot = launchDraftSignatureRef.current;
     setIsLaunching(true); setPreflightError(''); setMessage('');
     let compiledGrid: ImageTile[] = []; let explicitCampaignRejection = false;
     try {
       let campaignImageUrl = uploadedImageUrl;
       if (selectedImageFile && !campaignImageUrl) campaignImageUrl = await uploadWebpFile(selectedImageFile);
-      if (selectedImageFileRef.current !== selectedImageFile) throw new Error('Artwork selection changed. Please retry the campaign launch.');
+      if (launchDraftSignatureRef.current !== launchSnapshot || selectedImageFileRef.current !== selectedImageFile) throw new Error('Campaign draft changed while preparing the launch. Click Confirm & Launch Now again to submit the current draft.');
       compiledGrid = imageLinkMode==='hotspots' ? await compileHotspotGrid(campaignImageUrl || uploadedImageUrl) : [];
+      if (launchDraftSignatureRef.current !== launchSnapshot) throw new Error('Campaign draft changed while preparing the launch. Click Confirm & Launch Now again to submit the current draft.');
       if (!launchRequestKeyRef.current) launchRequestKeyRef.current = crypto.randomUUID();
       const campaignPayload = { title, sender_email: sender, sender_name: senderName, subject, headline, body_text: bodyText, destination_url: destination, cta_label: cta, image_url: campaignImageUrl || imageUrl || null, audience_ids: selectedAudienceIds, image_link_mode: imageLinkMode, whole_image_url: wholeImageUrl || destination, fallback_image_url: fallbackImageUrl, hotspots: normalizedHotspots, image_grid: compiledGrid };
       const response = editingCampaignId
@@ -121,7 +126,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
       setImageGrid(compiledGrid); launchRequestKeyRef.current = '';
       setMessage(editingCampaignId ? 'Campaign updated in place and dispatch started.' : 'Campaign saved and dispatch started.');
       setEditingCampaignId(null); onCampaignLaunched(launchedCampaign);
-      campaignListVersionRef.current += 1; setCampaigns((items) => [launchedCampaign, ...items.filter((item) => item.id !== launchedCampaign.id)]);
+      campaignListVersionRef.current += 1; recentlyLaunchedCampaignIdsRef.current.add(launchedCampaign.id); setCampaigns((items) => [launchedCampaign, ...items.filter((item) => item.id !== launchedCampaign.id)]);
       setPreflightOpen(false); setPreflightError(''); onTabChange('lists');
       void dispatchCampaign(launchedCampaign.id);
       void load();
