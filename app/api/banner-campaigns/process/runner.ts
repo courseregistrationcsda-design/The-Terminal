@@ -42,6 +42,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
   let processed = 0;
   let remainingToday = 0;
   let queuedCount = 0;
+  let hasMoreToday = false;
   let busy = false;
   const query = supabase.from('banner_campaigns').select('*').eq('status', 'sending').order('created_at', { ascending: true });
   const { data: campaigns, error } = targetCampaignId ? await query.eq('id', targetCampaignId) : await query;
@@ -146,6 +147,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     const { count, error: queuedError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'queued');
     if (queuedError) throw new Error('Unable to verify remaining campaign queue.');
     queuedCount = count || 0;
+    hasMoreToday ||= remainingToday > 0 && queuedCount > 0;
     const { count: processingCount, error: processingError } = await supabase.from('banner_campaign_recipients').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).eq('status', 'processing');
     if (processingError) throw new Error('Unable to verify in-flight campaign recipients.');
     if (queuedCount === 0 && (processingCount || 0) === 0) {
@@ -167,5 +169,5 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
       }
     }
   }
-  return { processed, remainingToday, queuedCount, busy: busy && processed === 0 };
+  return { processed, remainingToday, queuedCount, hasMoreToday: hasMoreToday || (remainingToday > 0 && queuedCount > 0), busy: busy && processed === 0 };
 }

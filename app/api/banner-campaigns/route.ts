@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { processActiveBannerCampaigns, recoverStaleBannerPreparations, recoverStaleBannerRecipients } from './process/runner';
+import { triggerContinuationIfNeeded } from './process/continuation';
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 function mailer(sender: string) {
@@ -12,6 +13,7 @@ function mailer(sender: string) {
   return { transport: nodemailer.createTransport({ host: (process.env.SMTP_HOST || 'smtp.gmail.com').replace(/^https?:\/\//i, ''), port, secure: process.env.SMTP_SECURE === 'true' || port === 465, auth: { user, pass } }), from: sender };
 }
 const unauthorized = () => NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+export const maxDuration = 60;
 const PREPARATION_INTERRUPTED = 'Campaign preparation was interrupted before sending started. You can safely delete or recreate it.';
 function clampHotspot(spot: any) { const wPct = Math.max(5, Math.min(100, Number(spot?.wPct) || 5)); const hPct = Math.max(5, Math.min(100, Number(spot?.hPct) || 5)); return { ...spot, wPct, hPct, xPct: Math.max(0, Math.min(100 - wPct, Number(spot?.xPct) || 0)), yPct: Math.max(0, Math.min(100 - hPct, Number(spot?.yPct) || 0)) }; }
 async function removeCampaignGridFiles(grid: unknown[]) { const prefix = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/banner-ads/`; const paths = grid.flatMap((entry: any) => { if (typeof entry?.src !== 'string' || !entry.src.startsWith(prefix)) return []; try { return [decodeURIComponent(new URL(entry.src).pathname.split('/banner-ads/').slice(1).join('/banner-ads/'))]; } catch { return []; } }); if (paths.length) await supabase.storage.from('banner-ads').remove(paths); }
@@ -92,6 +94,7 @@ export async function POST(request: NextRequest) {
   const { data: updatedCampaign, error: activateError } = await supabase.from('banner_campaigns').update({ status: 'sending', preparation_error: null }).eq('id', campaign.id).eq('status', 'preparing').select('*').single();
   if (activateError || !updatedCampaign) { const { data: current } = await supabase.from('banner_campaigns').select('*').eq('id', campaign.id).maybeSingle(); if (current?.status === 'sending') return NextResponse.json({ campaign: current }, { status: 201 }); await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', campaign.id); await supabase.from('banner_campaigns').update({ status: 'failed', preparation_error: PREPARATION_INTERRUPTED, campaign_request_key: null, image_grid: [] }).eq('id', campaign.id).eq('status', 'preparing'); await removeCampaignGridFiles(image_grid); return NextResponse.json({ error: 'Campaign activation failed safely; the incomplete campaign can be recreated.' }, { status: 503 }); }
   const { data: refreshedCampaign } = await supabase.from('banner_campaigns').select('*').eq('id', campaign.id).single();
+  try { const dispatch = await processActiveBannerCampaigns(String(campaign.id), request.nextUrl.origin); triggerContinuationIfNeeded(dispatch, request.nextUrl.origin, String(campaign.id)); } catch { /* campaign remains queued for a later server-side continuation or cron */ }
   return NextResponse.json({ campaign: refreshedCampaign || updatedCampaign }, { status: 201 });
 }
 export async function PATCH(request: NextRequest) {
@@ -103,7 +106,7 @@ export async function PATCH(request: NextRequest) {
   if (['paused', 'sending'].includes(payload.status) && payload.title === undefined) {
     const { data, error } = await supabase.from('banner_campaigns').update({ status: payload.status, completed_at: payload.status === 'sending' ? null : undefined }).eq('id', payload.id).select('*').single();
     if (error) return NextResponse.json({ error: 'Could not update campaign.' }, { status: 500 });
-    if (data.status === 'sending') { try { await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); } catch { /* a later live pulse or cron can continue the batch */ } }
+    if (data.status === 'sending') { try { const dispatch = await processActiveBannerCampaigns(String(data.id), request.nextUrl.origin); triggerContinuationIfNeeded(dispatch, request.nextUrl.origin, String(data.id)); } catch { /* a later live pulse or cron can continue the batch */ } }
     return NextResponse.json({ campaign: data });
   }
 
@@ -165,7 +168,7 @@ export async function PATCH(request: NextRequest) {
     const { data: launched, error: launchError } = await supabase.from('banner_campaigns').update({ status: 'sending', preparation_error: null, image_grid, total_recipients: unique.size, daily_cap: safeDailyCap, daily_percent: percent, daily_target }).eq('id', payload.id).eq('status', 'draft').select('*').single();
     if (launchError || !launched) { const { data: current } = await supabase.from('banner_campaigns').select('*').eq('id', payload.id).maybeSingle(); if (current?.status === 'sending') return NextResponse.json({ campaign: current }); await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', payload.id); await removeCampaignGridFiles(image_grid); return NextResponse.json({ error: 'Could not activate updated campaign; it remains a draft.' }, { status: 500 }); }
     if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid)) await removeCampaignGridFiles(oldGrid);
-    try { await processActiveBannerCampaigns(String(payload.id), request.nextUrl.origin); } catch { /* campaign remains saved and can be continued by a later runner */ }
+    try { const dispatch = await processActiveBannerCampaigns(String(payload.id), request.nextUrl.origin); triggerContinuationIfNeeded(dispatch, request.nextUrl.origin, String(payload.id)); } catch { /* campaign remains saved and can be continued by a later runner */ }
     return NextResponse.json({ campaign: launched });
   }
   if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid)) await removeCampaignGridFiles(oldGrid);
