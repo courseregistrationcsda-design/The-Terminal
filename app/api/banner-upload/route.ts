@@ -15,8 +15,8 @@ export async function POST(request: NextRequest) {
   if (!webpSignatureMatches(imageBuffer)) return NextResponse.json({ error: 'Only verified .webp images are accepted.' }, { status: 400 });
   const safeBaseName = file.name.replace(/\.webp$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'ad-image';
   const path = `campaigns/${Date.now()}-${safeBaseName}.webp`;
-  const { error } = await supabase.storage.from('banner-ads').upload(path, imageBuffer, { contentType: 'image/webp', upsert: false });
-  if (error) return NextResponse.json({ error: 'Unable to upload Banner image.' }, { status: 500 });
+  const { error } = await supabase.storage.from('banner-ads').upload(path, imageBuffer, { contentType: 'image/webp', upsert: true });
+  if (error) return NextResponse.json({ error: `Banner image upload failed: ${error.message || 'Supabase Storage rejected the file.'}` }, { status: 502 });
   const { data } = supabase.storage.from('banner-ads').getPublicUrl(path);
-  return NextResponse.json({ url: data.publicUrl, format: 'webp', sizeBytes: imageBuffer.byteLength }, { status: 201 });
+  return NextResponse.json({ url: data.publicUrl }, { status: 201 });
 }

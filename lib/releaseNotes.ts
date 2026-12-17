@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.7',
-  summary: 'Fixed Banner preflight validation for saved CSV lists and hotspots, enforced strict .webp-only uploads, and hid CTA button when blank.'
+  version: '2.8.8',
+  summary: 'Made .webp image selection upload automatically on pick with self-healing publish upload and streamlined hotspot validation.'
 };
