@@ -162,13 +162,14 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
     catch (error) { setMessage(error instanceof Error ? error.message : 'Could not load CSV contents.'); }
   }
   async function toggleCampaignArchive(campaign: Campaign) {
-    const status = campaign.status === 'paused' ? 'sending' : 'paused';
+    const status = campaign.status === 'archived' ? 'paused' : 'archived';
     const response = await fetch('/api/banner-campaigns', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: campaign.id, status }) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) { setMessage(result.error || 'Could not update campaign status.'); return; }
     await load();
   }
   function duplicateCampaign(campaign: Campaign) {
+    launchRequestKeyRef.current = '';
     applyCampaign(campaign);
     setEditingCampaignId(null);
     setTitle(`${campaign.title} (Copy)`);
@@ -292,17 +293,17 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
       </div>
       {message&&<p role="status" className="xl:col-span-2 text-sm text-slate-700">{message}</p>}
     </div>
-    <div className={`${activeTab==='lists'?'grid':'hidden'} grid-cols-1 gap-6 lg:grid-cols-2`}>
+    <div className={`${activeTab === 'lists' ? 'hidden md:grid' : 'hidden'} grid-cols-1 gap-6 lg:grid-cols-2`}>
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h3 className="text-base font-semibold text-slate-900">Campaigns</h3>
         <div className="mt-3 divide-y divide-slate-100">
           {campaigns.map((campaign) => {
-            const statusLabel = campaign.status === 'completed' ? 'Completed' : ['sending','preparing'].includes(campaign.status) ? 'Active' : campaign.status === 'paused' ? 'Paused' : 'Archived';
-            const statusClass = statusLabel === 'Completed' ? 'bg-emerald-100 text-emerald-800' : statusLabel === 'Active' ? 'bg-blue-100 text-blue-800' : statusLabel === 'Paused' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700';
+            const statusLabel = campaign.status === 'completed' ? 'Completed' : campaign.status === 'failed' ? 'Failed' : ['sending','preparing'].includes(campaign.status) ? 'Active' : campaign.status === 'paused' ? 'Paused' : 'Archived';
+            const statusClass = statusLabel === 'Completed' ? 'bg-emerald-100 text-emerald-800' : statusLabel === 'Active' ? 'bg-blue-100 text-blue-800' : statusLabel === 'Failed' ? 'bg-rose-100 text-rose-800' : statusLabel === 'Paused' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700';
             return <article key={campaign.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-              <div className="min-w-0 flex-1"><button type="button" onClick={() => applyCampaign(campaign)} className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:underline">{campaign.title}</button><span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass}`}>{statusLabel}</span></div>
+              <div className="min-w-0 flex-1"><button type="button" onClick={() => applyCampaign(campaign)} className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:underline">{campaign.title}</button><span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass}`}>{statusLabel}</span>{campaign.status === 'failed' && <p className="mt-1 text-[11px] leading-4 text-rose-700">{campaign.sent_count || 0}/{campaign.total_recipients || 0} sent{campaign.error_reason ? ` · ${campaign.error_reason}` : ''}</p>}</div>
               <div className="flex shrink-0 flex-wrap gap-1.5">
-                {campaign.status !== 'completed' && <button type="button" disabled={['preparing'].includes(campaign.status)} onClick={() => void toggleCampaignArchive(campaign)} className="rounded-md border px-2 py-1 text-xs disabled:opacity-40">{campaign.status === 'paused' ? 'Unarchive' : 'Archive'}</button>}
+                {campaign.status !== 'completed' && <button type="button" disabled={['preparing','sending'].includes(campaign.status)} onClick={() => void toggleCampaignArchive(campaign)} className="rounded-md border px-2 py-1 text-xs disabled:opacity-40">{campaign.status === 'archived' ? 'Unarchive' : 'Archive'}</button>}
                 <button type="button" onClick={() => duplicateCampaign(campaign)} className="rounded-md border px-2 py-1 text-xs">Duplicate</button>
                 {confirmCampaignId === campaign.id ? <><button type="button" onClick={async()=>{const response=await fetch(`/api/banner-campaigns?id=${encodeURIComponent(campaign.id)}`,{method:'DELETE'});if(response.ok){setCampaigns((items)=>items.filter((item)=>item.id!==campaign.id));setConfirmCampaignId('');await load()}else setMessage('Could not delete campaign.')}} className="rounded-md bg-rose-700 px-2 py-1 text-xs text-white">Confirm</button><button type="button" onClick={()=>setConfirmCampaignId('')} className="rounded-md border px-2 py-1 text-xs">Cancel</button></> : <button type="button" disabled={campaign.status==='sending'||campaign.status==='preparing'} onClick={()=>setConfirmCampaignId(campaign.id)} className="rounded-md border border-rose-200 px-2 py-1 text-xs text-rose-700 disabled:opacity-40">Delete</button>}
               </div>
