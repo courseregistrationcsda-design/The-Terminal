@@ -18,7 +18,7 @@ type LiveToast={id:string;kind:'submission'|'email';submissionId:string;title:st
 type RegisteredApp={id:string;created_at?:string;app_id:string;display_name:string;app_url?:string|null;source_email?:string|null;is_active:boolean};
 const FALLBACK_REGISTERED_APPS:RegisteredApp[]=[{id:'fallback-csda-term2027',app_id:'csda-term2027',display_name:'CSDA Term 2027',is_active:true},{id:'fallback-saturdaycreators',app_id:'saturdaycreators',display_name:'Saturday Creators',is_active:true},{id:'fallback-homeschoolads',app_id:'homeschoolads',display_name:'Homeschool Ads',is_active:true}];
 const APP_ICONS:Record<string,string>={'csda-term2027':'◈','homeschoolads':'◎','saturdaycreators':'✳'};
-const utilityNav=[{id:'all',name:'All Submissions',icon:'▤'},{id:'settings',name:'Operations',icon:'⚙'}];
+const utilityNav=[{id:'all',name:'All Submissions',icon:'▤'}];
 const labels:Record<string,string>={new:'New',called:'Called',confirmed:'Confirmed',archived:'Archived'};
 function renderEmailPreviewBody(text:string){
  const email='courseregistration.csda@gmail.com';
