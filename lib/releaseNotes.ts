@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.11',
-  summary: 'Made Live destination URL and CTA button text completely optional with zero blocking errors when left blank.'
+  version: '2.8.12',
+  summary: 'Added frozen brand header across all devices, promoted The Banner to a top-level tab, moved Website Banners into Enrolled Apps, and enforced strict session security with 15-minute inactivity auto-lock.'
 };
