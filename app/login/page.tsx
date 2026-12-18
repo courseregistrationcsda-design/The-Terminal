@@ -24,6 +24,7 @@ export default function Login() {
         || window.sessionStorage.getItem(SESSION_TIMEOUT_KEY) === '1';
       if (isTimeout) setSessionMessage(SESSION_LOCK_MESSAGE);
       window.sessionStorage.removeItem(SESSION_TIMEOUT_KEY);
+      window.sessionStorage.removeItem(SESSION_LOCKED_KEY);
       window.sessionStorage.removeItem('terminal_session');
     } catch { /* The URL reason still shows the timeout notice when storage is unavailable. */ }
   }, []);
@@ -34,11 +35,19 @@ export default function Login() {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15_000);
+      let response: Response;
+      try {
+        response = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ password }),
+          signal: controller.signal,
+        });
+      } finally {
+        window.clearTimeout(timeout);
+      }
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to sign in');
       try {
@@ -51,7 +60,7 @@ export default function Login() {
       setPassword('');
       window.location.assign('/');
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Unable to sign in');
+      setError(caught instanceof DOMException && caught.name === 'AbortError' ? 'Sign-in request timed out. Check your connection and try again.' : caught instanceof Error ? caught.message : 'Unable to sign in');
       setBusy(false);
     }
   }

@@ -211,6 +211,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
       setOpen(true);
       try { await refreshVault(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load vault.'); }
     } else {
+      onVerificationChange?.(false);
       sessionStorage.removeItem(VAULT_SESSION_KEY);
       setVaultSession(null);
       setUnlocked(false);
