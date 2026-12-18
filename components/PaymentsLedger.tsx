@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { proofFromSessionStorage } from '@/lib/vaultProof';
 import { recalculateRemainingSchedule, type ScheduleTranche } from '@/lib/scheduleCascade';
 
 type PaymentRow = {
@@ -33,13 +34,15 @@ type PaymentsLedgerProps = {
   originalSchedule: ScheduleTranche[];
   callVerified: boolean;
   promoHoldActive: boolean;
+  selfieVerified: boolean;
+  onRequireSelfieVerification?: () => void;
   onPaymentRecorded?: () => void | Promise<void>;
   onScheduleUpdated?: (latestSchedule: ScheduleVersion | null) => void;
 };
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, recipientEmail, originalSchedule, callVerified, promoHoldActive, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
+export default function PaymentsLedger({ submissionId, referenceId, appId, studentName, netTotal, recipientEmail, originalSchedule, callVerified, promoHoldActive, selfieVerified, onRequireSelfieVerification, onPaymentRecorded, onScheduleUpdated }: PaymentsLedgerProps) {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [latestSchedule, setLatestSchedule] = useState<ScheduleVersion | null>(null);
   const [previewSchedule, setPreviewSchedule] = useState<ScheduleTranche[]>([]);
@@ -50,6 +53,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [registrarName, setRegistrarName] = useState('');
+  useEffect(() => { const proof = proofFromSessionStorage(); if (proof && selfieVerified) setRegistrarName(proof.registrar_name); }, [selfieVerified]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState('');
   const [error, setError] = useState('');
@@ -135,7 +139,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
   function handleOpenConfirmModal(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    if (!selfieVerified) { setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
     if (promoHoldActive) { setError('Payment entry is on hold until the conditional promo is verified or reverted.'); return; }
     if (!callVerified) { setError('Verify the enrollment by phone before recording a payment.'); return; }
     setError('');
@@ -152,7 +156,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   }
 
   async function confirmPermanentRecord() {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    if (!selfieVerified) { setConfirmOpen(false); setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
     if (promoHoldActive || !callVerified) { setConfirmOpen(false); setError(promoHoldActive ? 'Payment entry is on hold until the conditional promo is resolved.' : 'Verify the enrollment by phone before recording a payment.'); return; }
     if (registrarName.trim().length < 2 || saving) return;
     setSaving(true);
@@ -166,6 +170,12 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
     body.set('or_reference', orReference.trim());
     body.set('amount', String(Number(amount)));
     body.set('confirmed_by', registrarName.trim());
+    const vaultProof = proofFromSessionStorage();
+    if (vaultProof) {
+      body.set('registrar_name', vaultProof.registrar_name);
+      body.set('selfie_path', vaultProof.selfie_path);
+      body.set('selfie_url', vaultProof.selfie_url);
+    }
     body.set('net_total', String(netTotal));
     body.set('originalSchedule', JSON.stringify(originalSchedule));
     body.set('revisedSchedule', JSON.stringify(previewSchedule));
@@ -196,7 +206,6 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   }
 
   async function sendUpdatedScheduleCopy() {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
     const version = latestSchedule;
     if (!version || !recipientEmail || scheduleCopyState === 'sending') return;
     setScheduleCopyState('sending');
@@ -242,26 +251,26 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
     {error && !confirmOpen && <div role="alert" className="mx-3 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-white px-4 py-3 text-xs"><span>Total received <strong className="tabular-nums">{money(totalReceived)}</strong></span><span className="rounded-md bg-amber-50 px-3 py-2 font-bold text-zinc-900">Balance still due · {money(balance)}</span></div>
-    {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="hidden rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold md:inline-flex">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
+    {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="inline-flex min-h-11 items-center rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
 
     {(!callVerified || promoHoldActive) && <div className="mx-3 mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-950">{promoHoldActive ? 'Pending Promo Verification — payment entry is on hold.' : 'Call-Before-Pay: verify the enrollment by phone before recording payment.'}</div>}
-    <div className="payment-entry-form hidden border-t bg-zinc-50 p-3 print:hidden md:block">
+    <div className="payment-entry-form border-t bg-zinc-50 p-3 print:hidden">
       <form onSubmit={handleOpenConfirmModal} className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
         <label className="text-[10px] font-medium text-zinc-600">Date<input required type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <label className="text-[10px] font-medium text-zinc-600">Method<select required value={method} onChange={(event) => setMethod(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs"><option>Cash</option><option>Bank Transfer</option><option>Security Bank Transfer</option><option>GCash</option></select></label>
         <label className="text-[10px] font-medium text-zinc-600">OR / Reference #<input required value={orReference} onChange={(event) => setOrReference(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <label className="text-[10px] font-medium text-zinc-600">Amount ₱<input required min="0.01" step="0.01" type="number" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <div className="flex min-w-0 flex-col justify-end gap-1 text-[10px] font-medium text-zinc-600"><label htmlFor={`receipt-${submissionId}`} className="cursor-pointer">Attach Deposit Slip</label><input id={`receipt-${submissionId}`} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void handleReceiptChange(event.target.files?.[0])} className="w-full min-w-0 text-[10px] file:mr-2 file:rounded-md file:border-0 file:bg-white file:px-2 file:py-2 file:text-[10px] file:font-semibold" />{receiptFile && <div className="flex min-w-0 items-center gap-2 rounded-md border bg-white p-1.5"><span className="truncate" title={receiptFile.name}>{receiptFile.name} · {(receiptFile.size / 1024).toFixed(0)} KB WebP</span><button type="button" onClick={() => setReceiptFile(null)} aria-label="Clear deposit slip" className="ml-auto shrink-0 rounded px-1.5 text-sm text-zinc-600 hover:bg-zinc-100">×</button></div>}</div>
-        <button type="submit" disabled={!callVerified || promoHoldActive} className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">+ Record Payment · Add</button>
+        <button type="submit" disabled={!callVerified || promoHoldActive || !selfieVerified} className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">+ Record Payment · Add</button>
       </form>
       {error && <div role="alert" className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     </div>
-    <p className="mx-3 my-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 md:hidden">Payment verification &amp; deposit slip recording are disabled on mobile phones. Open on Tablet or Desktop (≥768px).</p>
+    {!selfieVerified&&<div className="mx-3 my-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 md:hidden"><p>Capture a live registrar selfie in the Payment &amp; Audit Vault before recording a payment.</p><button type="button" onClick={onRequireSelfieVerification} className="mt-2 min-h-11 rounded-lg border border-amber-800 px-3 py-2 font-semibold">Open selfie verification</button></div>}
 
-    {confirmOpen && <div className="fixed inset-0 z-[100] hidden items-center justify-center bg-black/50 p-4 print:hidden md:flex" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmOpen(false); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="payment-confirm-title" className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+    {confirmOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-3 sm:p-4 print:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmOpen(false); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="payment-confirm-title" className="max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 sm:p-5 shadow-2xl">
         <h2 id="payment-confirm-title" className="text-lg font-bold text-zinc-900">Confirm Permanent Payment &amp; Registrar Attribution</h2>
-        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm"><div><dt className="text-xs text-zinc-500">Student / Ref ID</dt><dd className="font-semibold">{studentName || 'Student'} · {referenceId}</dd></div><div><dt className="text-xs text-zinc-500">Date</dt><dd className="font-semibold">{paymentDate}</dd></div><div><dt className="text-xs text-zinc-500">Method</dt><dd className="font-semibold">{method}</dd></div><div><dt className="text-xs text-zinc-500">OR / Reference #</dt><dd className="break-all font-semibold">{orReference}</dd></div><div><dt className="text-xs text-zinc-500">Amount</dt><dd className="font-bold">{money(Number(amount) || 0)}</dd></div><div><dt className="text-xs text-zinc-500">Deposit Slip Attached</dt><dd className="font-semibold">{receiptFile ? 'Yes' : 'No'}</dd></div></dl>
+        <dl className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2"><div><dt className="text-xs text-zinc-500">Student / Ref ID</dt><dd className="font-semibold">{studentName || 'Student'} · {referenceId}</dd></div><div><dt className="text-xs text-zinc-500">Date</dt><dd className="font-semibold">{paymentDate}</dd></div><div><dt className="text-xs text-zinc-500">Method</dt><dd className="font-semibold">{method}</dd></div><div><dt className="text-xs text-zinc-500">OR / Reference #</dt><dd className="break-all font-semibold">{orReference}</dd></div><div><dt className="text-xs text-zinc-500">Amount</dt><dd className="font-bold">{money(Number(amount) || 0)}</dd></div><div><dt className="text-xs text-zinc-500">Deposit Slip Attached</dt><dd className="font-semibold">{receiptFile ? 'Yes' : 'No'}</dd></div></dl>
         <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-950">PERMANENT RECORD RULE: Once confirmed, this payment entry, deposit slip, and your registrar name will be permanently locked in the database and CANNOT be edited or deleted.</p>
         <section className="mt-4 rounded-xl border border-zinc-200 p-3" aria-label="Updated payment schedule preview"><h3 className="text-sm font-bold">Updated Payment Schedule Preview <span className="font-medium text-zinc-600">(Net Total Locked at {money(netTotal)})</span></h3><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[470px] text-left text-xs"><thead className="bg-zinc-50 text-[10px] uppercase text-zinc-500"><tr><th className="p-2">Stage</th><th className="p-2">Due Date</th><th className="p-2 text-right">Amount ₱</th><th className="p-2">State</th></tr></thead><tbody>{previewSchedule.map((stage, index) => <tr key={`${stage.stageNumber}-${index}`} className="border-t"><td className="p-2 font-medium">{stage.stage}</td><td className="p-2">{stage.status === 'UNPAID' ? <input aria-label={`${stage.stage} due date`} value={stage.dueDate} onChange={(event) => setPreviewSchedule(current => current.map((item, rowIndex) => rowIndex === index ? { ...item, dueDate: event.target.value } : item))} className="w-32 rounded border border-zinc-300 px-2 py-1" /> : stage.paidDate || stage.dueDate}</td><td className="p-2 text-right tabular-nums">{stage.status === 'UNPAID' ? <input aria-label={`${stage.stage} amount`} type="number" min="0" step="0.01" value={stage.amountDue} onChange={(event) => setPreviewSchedule(current => current.map((item, rowIndex) => rowIndex === index ? { ...item, amountDue: Number(event.target.value) || 0 } : item))} className="w-28 rounded border border-zinc-300 px-2 py-1 text-right" /> : <strong>{money(Number(stage.paidAmount ?? stage.amountDue) || 0)}</strong>}</td><td className="p-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${stage.status === 'PAID' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{stage.status === 'PAID' ? `PAID${stage.orReference ? ` · ${stage.orReference}` : ''}` : 'UNPAID'}</span></td></tr>)}</tbody></table></div><div role="status" className={`mt-2 rounded-md px-2.5 py-2 text-xs font-semibold ${previewMatchesBalance ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>{previewMatchesBalance ? `✓ Remaining Unpaid Sum ${money(previewUnpaidSum)} === Balance Due ${money(previewBalanceDue)}` : `Adjust unpaid amounts so their total equals Balance Due ${money(previewBalanceDue)} (currently ${money(previewUnpaidSum)}).`}</div></section>
         <fieldset className="mt-4"><legend className="text-sm font-semibold">Confirming Registrar Name</legend><div className="mt-2 flex flex-wrap gap-2">{['Noelle Quitos', 'Jofel Valencia'].map((name) => <button key={name} type="button" onClick={() => setRegistrarName(name)} className={`rounded-full border px-3 py-1.5 text-xs font-medium ${registrarName === name ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-zinc-300 bg-white text-zinc-700'}`}>{name}</button>)}</div><label className="mt-3 block text-xs text-zinc-600">Enter or confirm registrar name<input autoFocus value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} minLength={2} className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900" /></label></fieldset>

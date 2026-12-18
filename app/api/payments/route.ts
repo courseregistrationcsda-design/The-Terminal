@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { hasActiveVaultProof } from '@/lib/vaultProof';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -103,6 +104,8 @@ export async function POST(request: NextRequest) {
   if (!or_reference) return errorResponse('or_reference is required.', 400);
   if (!Number.isFinite(amount) || amount <= 0) return errorResponse('amount must be a number greater than zero.', 400);
   if (confirmed_by.length < 2) return errorResponse('Confirming registrar name is required.', 400);
+  const vaultProof = { registrar_name: textField(fields.registrar_name), selfie_path: textField(fields.selfie_path), selfie_url: textField(fields.selfie_url) };
+  if (vaultProof.registrar_name !== confirmed_by || !await hasActiveVaultProof(submission_id, vaultProof)) return errorResponse('A valid active registrar selfie verification is required for this submission.', 403);
   if (fields.notes !== undefined && typeof fields.notes !== 'string') return errorResponse('notes must be a string.', 400);
   const parseSchedule = (value: unknown): unknown[] | undefined => {
     if (value === undefined || value === null || value === '') return undefined;
@@ -143,113 +146,28 @@ export async function POST(request: NextRequest) {
     receipt_url = supabase.storage.from(RECEIPT_BUCKET).getPublicUrl(storagePath).data.publicUrl;
   }
 
-  const { data: existingVersions, error: versionsLookupError } = await supabase
-    .from('submission_schedule_versions')
-    .select('*')
-    .eq('submission_id', submission_id)
-    .order('version_number', { ascending: true });
-  if (versionsLookupError) {
-    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
-    return errorResponse('Unable to load existing schedule versions.', 500);
-  }
-  const { data: priorPayments, error: priorPaymentsError } = await supabase
-    .from('submission_payments')
-    .select('amount')
-    .eq('submission_id', submission_id);
-  if (priorPaymentsError) {
-    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
-    return errorResponse('Unable to load existing payment totals.', 500);
-  }
-  const existingScheduleVersions = existingVersions ?? [];
-  const maxVersion = existingScheduleVersions.reduce((max, version) => Math.max(max, Number(version.version_number) || 0), 0);
-  const totalPaidBefore = (priorPayments ?? []).reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
-
-  const confirmed_at = new Date().toISOString();
-  const { data: insertedRow, error: insertError } = await supabase
-    .from('submission_payments')
-    .insert({
-      submission_id,
-      reference_id,
-      app_id,
-      payment_date,
-      method,
-      or_reference,
-      amount,
-      receipt_path,
-      receipt_url,
-      confirmed_by,
-      confirmed_at,
-      notes,
-    })
-    .select('*')
-    .single();
-
-  if (insertError?.code === '23505') {
-    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
-    return errorResponse('Duplicate OR / Bank Reference # — this payment reference has already been recorded.', 409);
-  }
-  if (insertError || !insertedRow) {
-    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
-    return errorResponse('Unable to record payment.', 500);
-  }
-
-  const newTotalPaid = Math.round((totalPaidBefore + amount) * 100) / 100;
-  if (!existingScheduleVersions.some((version) => Number(version.version_number) === 1) && originalSchedule) {
-    const { error: originalVersionError } = await supabase.from('submission_schedule_versions').insert({
-      submission_id,
-      version_number: 1,
-      version_label: 'v1 — Original Enrollment Schedule',
-      reason: 'Initial student enrollment schedule',
-      net_total: netTotal,
-      total_paid: 0,
-      balance_due: netTotal,
-      schedule_snapshot: originalSchedule,
-      confirmed_by,
-    });
-    if (originalVersionError) return errorResponse('Payment was recorded, but the original schedule version could not be saved.', 500);
-  }
-  const nextVersion = (maxVersion || 1) + 1;
-  const latestExistingSnapshot = existingScheduleVersions.at(-1)?.schedule_snapshot;
-  const scheduleSnapshot = revisedSchedule ?? (Array.isArray(latestExistingSnapshot) ? latestExistingSnapshot : originalSchedule ?? []);
-  const versionLabel = `v${nextVersion} — Revised After ₱${Number(amount).toLocaleString('en-PH')} Payment`;
-  const { error: revisedVersionError } = await supabase.from('submission_schedule_versions').insert({
-    submission_id,
-    version_number: nextVersion,
-    version_label: versionLabel,
-    reason: notes || `Payment recorded (Ref: ${or_reference})`,
-    net_total: netTotal,
-    total_paid: newTotalPaid,
-    balance_due: Math.max(0, netTotal - newTotalPaid),
-    schedule_snapshot: scheduleSnapshot,
-    confirmed_by,
+  const { data: recorded, error: recordError } = await supabase.rpc('record_submission_payment', {
+    p_submission_id: submission_id,
+    p_reference_id: reference_id,
+    p_app_id: app_id,
+    p_payment_date: payment_date,
+    p_method: method,
+    p_or_reference: or_reference,
+    p_amount: amount,
+    p_receipt_path: receipt_path,
+    p_receipt_url: receipt_url,
+    p_confirmed_by: confirmed_by,
+    p_notes: notes,
+    p_net_total: netTotal,
+    p_original_schedule: originalSchedule ?? null,
+    p_revised_schedule: revisedSchedule ?? null,
   });
-  if (revisedVersionError) return errorResponse('Payment was recorded, but its revised schedule version could not be saved.', 500);
-  const { data: savedVersions, error: savedVersionsError } = await supabase
-    .from('submission_schedule_versions')
-    .select('*')
-    .eq('submission_id', submission_id)
-    .order('version_number', { ascending: true });
-  if (savedVersionsError) return errorResponse('Payment and schedule were recorded, but the latest version could not be loaded.', 500);
-  const scheduleVersions = savedVersions ?? [];
-
-  const timestamp = new Date().toISOString();
-  const auditLine = `[${timestamp.slice(0, 16).replace('T', ' ')}] PERMANENT PAYMENT: ₱${amount.toLocaleString('en-PH', { minimumFractionDigits: 2 })} via ${method} (Ref: ${or_reference}) — Confirmed by ${confirmed_by}${receipt_url ? ' [Deposit Slip Attached]' : ''}`;
-  const { data: submission, error: submissionError } = await supabase
-    .from('submissions')
-    .select('registrar_notes')
-    .eq('id', submission_id)
-    .maybeSingle();
-  if (submissionError) return errorResponse('Payment was recorded, but the audit note could not be loaded.', 500);
-
-  const existingNotes = typeof submission?.registrar_notes === 'string' ? submission.registrar_notes.trim() : '';
-  const registrar_notes = existingNotes ? `${existingNotes}\n${auditLine}` : auditLine;
-  const { error: auditError } = await supabase
-    .from('submissions')
-    .update({ registrar_notes })
-    .eq('id', submission_id);
-  if (auditError) return errorResponse('Payment was recorded, but its audit note could not be saved.', 500);
-
-  return NextResponse.json({ payment: insertedRow, scheduleVersions, latestSchedule: scheduleVersions.at(-1) ?? null }, { status: 201 });
+  if (recordError || !recorded) {
+    if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);
+    if (recordError?.code === '23505') return errorResponse('Duplicate OR / Bank Reference # — this payment reference has already been recorded.', 409);
+    return errorResponse(recordError?.message?.includes('Submission not found') ? 'Submission not found.' : 'Unable to atomically record payment and schedule.', recordError?.message?.includes('Submission not found') ? 404 : 500);
+  }
+  return NextResponse.json(recorded, { status: 201 });
 }
 
 export async function PATCH(request: NextRequest) {

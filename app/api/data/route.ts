@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { hasActiveVaultProof } from '@/lib/vaultProof';
 export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); const table = req.nextUrl.searchParams.get('table') || 'submissions'; const app = req.nextUrl.searchParams.get('app');
@@ -16,7 +17,23 @@ export async function GET(req: NextRequest) {
  }
 }
 export async function PATCH(req:NextRequest){
-  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const body=await req.json(); const {table,id,...values}=body; if(!['submissions','banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400}); let q:any=supabase.from(table).update(values); if(id)q=q.eq('id',id); const {data,error}=await q.select(); if(error)return NextResponse.json({error:error.message},{status:500}); return NextResponse.json(data);}
+  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  const body=await req.json().catch(()=>null);
+  if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({error:'Invalid request body.'},{status:400});
+  const {table,id,registrar_name,selfie_path,selfie_url,...values}=body;
+  if(!['submissions','banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400});
+  if(table==='submissions'){
+    const verificationNote=typeof values.registrar_notes==='string'&&/\b(?:CALL VERIFIED|PROMO APPROVED|PROMO REVERTED|SEAT LOCKED):/i.test(values.registrar_notes);
+    const verificationStatus=typeof values.status==='string'&&['called','confirmed'].includes(values.status.toLowerCase());
+    const payload=values.raw_payload&&typeof values.raw_payload==='object'?values.raw_payload as Record<string,unknown>:null;
+    const promoVerification=Boolean(payload&&['approved','reverted','verified'].includes(String(payload.promo_status||'').toLowerCase()));
+    if(verificationNote||verificationStatus||promoVerification){
+      const proof={registrar_name,selfie_path,selfie_url};
+      if(!await hasActiveVaultProof(String(id||''),proof))return NextResponse.json({error:'A valid active registrar selfie verification is required for this enrollment update.'},{status:403});
+    }
+  }
+  let q:any=supabase.from(table).update(values); if(id)q=q.eq('id',id); const {data,error}=await q.select(); if(error)return NextResponse.json({error:error.message},{status:500}); return NextResponse.json(data);
+}
 export async function POST(req:NextRequest){
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const body=await req.json(); const table=body.table; if(!['banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400}); const {table:_,...values}=body; const {data,error}=await supabase.from(table).insert(values).select(); if(error)return NextResponse.json({error:error.message},{status:500});return NextResponse.json(data);}
 export async function DELETE(req:NextRequest){

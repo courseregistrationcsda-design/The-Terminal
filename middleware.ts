@@ -1,26 +1,60 @@
 import { NextRequest, NextResponse } from 'next/server';
+const REGISTRAR_SESSION_COOKIE = 'terminal_session';
+const REGISTRAR_SESSION_IDLE_MS = 15 * 60 * 1000;
+const SESSION_TIMEOUT_MESSAGE = 'Session locked after 15 minutes of inactivity. Enter your password to continue.';
+
 const PUBLIC_PATHS = new Set([
   '/login', '/api/login', '/api/logout', '/api/catch', '/api/version',
   '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico', '/api/export-zip/download',
 ]);
+const encoder = new TextEncoder();
+const decodeBase64Url = (value: string) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=')), char => char.charCodeAt(0));
+const encodeBase64Url = (value: Uint8Array) => btoa(String.fromCharCode(...value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 
-async function hasValidSession(request: NextRequest): Promise<boolean> {
-  const expected = process.env.TERMINAL_LOGIN_PASSWORD;
-  if (!expected) return false;
-  const cookie = request.cookies.get('terminal_session')?.value || '';
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(expected));
-  const expectedDigest = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return cookie === expectedDigest;
+async function sign(payload: string, secret: string) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return encodeBase64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))));
+}
+
+async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; refreshed?: string; expired: boolean }> {
+  const secret = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
+  const expectedPassword = process.env.TERMINAL_LOGIN_PASSWORD || '';
+  const token = request.cookies.get(REGISTRAR_SESSION_COOKIE)?.value || '';
+  if (!secret || !expectedPassword || !token) return { valid: false, expired: false };
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra !== undefined) return { valid: false, expired: false };
+  try {
+    const expectedSignature = await sign(payload, secret);
+    const actual = decodeBase64Url(signature);
+    const expected = decodeBase64Url(expectedSignature);
+    if (actual.length !== expected.length || !actual.every((byte, index) => byte === expected[index])) return { valid: false, expired: false };
+    const parsed = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload))) as { last_activity?: number };
+    const lastActivity = Number(parsed.last_activity);
+    const now = Date.now();
+    if (!Number.isSafeInteger(lastActivity) || lastActivity > now + 30_000) return { valid: false, expired: false };
+    if (now - lastActivity > REGISTRAR_SESSION_IDLE_MS) return { valid: false, expired: true };
+    const refreshedPayload = btoa(JSON.stringify({ last_activity: now })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    return { valid: true, refreshed: `${refreshedPayload}.${await sign(refreshedPayload, secret)}`, expired: false };
+  } catch { return { valid: false, expired: false }; }
 }
 
 export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
   if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/_next/')) return NextResponse.next();
-  if (await hasValidSession(req)) return NextResponse.next();
-  if (pathname.startsWith('/api/')) {
-    return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
+  const session = await hasValidSession(req);
+  if (session.valid) {
+    const response = NextResponse.next();
+    response.cookies.set(REGISTRAR_SESSION_COOKIE, session.refreshed!, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
+    return response;
   }
-  return NextResponse.redirect(new URL('/login', req.url));
+  if (pathname.startsWith('/api/')) {
+    const response = NextResponse.json({ error: session.expired ? SESSION_TIMEOUT_MESSAGE : 'Unauthorized — registrar login required.' }, { status: 401 });
+    if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0 });
+    return response;
+  }
+  const response = NextResponse.redirect(new URL(session.expired ? '/login?reason=timeout' : '/login', req.url));
+  if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0 });
+  return response;
 }
 
 export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*', '/sw.js', '/manifest.json', '/csda2027.webp'] };

@@ -19,15 +19,13 @@ export async function POST(request: NextRequest) {
   const safeBaseName = file.name.replace(/\.webp$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'ad-image';
   const path = `campaigns/${Date.now()}-${randomUUID()}-${safeBaseName}.webp`;
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const storageKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!supabaseUrl || !storageKey) return NextResponse.json({ error: 'Banner image upload failed: Supabase Storage credentials are not configured.' }, { status: 500 });
+  const storageKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !storageKey) return NextResponse.json({ error: 'Banner image upload failed: server-side Supabase service-role credentials are not configured.' }, { status: 500 });
   const storage = createClient(supabaseUrl, storageKey, { auth: { persistSession: false, autoRefreshToken: false } }).storage;
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const { data: bucket, error: lookupError } = await storage.getBucket('banner-ads');
-    if (lookupError || !bucket) {
-      const { error: createError } = await storage.createBucket('banner-ads', { public: true });
-      if (createError && !/already exists|duplicate/i.test(createError.message || '')) return NextResponse.json({ error: `Banner image upload failed: ${createError.message || 'Could not ensure storage bucket.'}` }, { status: 502 });
-    }
+  const { data: bucket, error: lookupError } = await storage.getBucket('banner-ads');
+  if (lookupError || !bucket) {
+    const { error: createError } = await storage.createBucket('banner-ads', { public: true });
+    if (createError && !/already exists|duplicate/i.test(createError.message || '')) return NextResponse.json({ error: `Banner image upload failed: ${createError.message || 'Could not ensure storage bucket.'}` }, { status: 502 });
   }
   const { error } = await storage.from('banner-ads').upload(path, imageBuffer, { contentType: 'image/webp', upsert: true });
   if (error) return NextResponse.json({ error: `Banner image upload failed: ${error.message || 'Supabase Storage rejected the file.'}` }, { status: 502 });

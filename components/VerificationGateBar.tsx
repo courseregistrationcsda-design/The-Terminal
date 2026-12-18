@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { proofFromSessionStorage } from '@/lib/vaultProof';
 
 type Submission = Record<string, any>;
-type Props = { submission: Submission; confirmedPaymentCount: number; standardRate?: number; totalPaid?: number; onSubmissionChange: (values: Partial<Submission>) => void };
+type Props = { submission: Submission; confirmedPaymentCount: number; standardRate?: number; totalPaid?: number; selfieVerified?: boolean; onRequireSelfieVerification?: () => void; onSubmissionChange: (values: Partial<Submission>) => void };
 
 function notesOf(submission: Submission): string { return String(submission.registrar_notes || ''); }
 function rawOf(submission: Submission): Record<string, any> {
@@ -31,7 +32,7 @@ function timestamp(): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export default function VerificationGateBar({ submission, confirmedPaymentCount, standardRate = 0, totalPaid = 0, onSubmissionChange }: Props) {
+export default function VerificationGateBar({ submission, confirmedPaymentCount, standardRate = 0, totalPaid = 0, selfieVerified = false, onRequireSelfieVerification, onSubmissionChange }: Props) {
   const [registrarName, setRegistrarName] = useState('');
   const [livePaymentCount, setLivePaymentCount] = useState(confirmedPaymentCount);
   const [busy, setBusy] = useState(false);
@@ -41,13 +42,22 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
   const seatLocked = hasSeatLocked(submission);
   const promoPending = isPromoPending(submission);
   const rawPayload = useMemo(() => rawOf(submission), [submission]);
+  const requireMobileSelfie = () => {
+    if (!selfieVerified || !proofFromSessionStorage()) {
+      setError('Capture a live registrar selfie in the Payment & Audit Vault before confirming this enrollment.');
+      onRequireSelfieVerification?.();
+      return true;
+    }
+    return false;
+  };
 
   const persist = async (values: Partial<Submission>) => {
     setBusy(true); setError('');
     try {
+      const proof = proofFromSessionStorage();
       const response = await fetch('/api/data', {
         method: 'PATCH', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values }),
+        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values, ...(proof || {}) }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to save verification update.');
@@ -73,7 +83,7 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
 
   const appendNote = (line: string) => notes.trim() ? notes.trim() + String.fromCharCode(10) + line : line;
   const lockSeat = async (currentNotes = notes) => {
-    if (!submission.id || /SEAT LOCKED:/i.test(currentNotes)) return;
+    if (!submission.id || /SEAT LOCKED:/i.test(currentNotes) || requireMobileSelfie()) return;
     const line = `[${timestamp()}] SEAT LOCKED: Confirmed by ${registrarName.trim() || 'Registrar'}`;
     await persist({ registrar_notes: currentNotes.trim() ? currentNotes.trim() + String.fromCharCode(10) + line : line, status: 'Confirmed' });
   };
@@ -84,21 +94,24 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
     }
     // Auto-lock once call verification and a confirmed payment are both present.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callVerified, livePaymentCount, seatLocked]);
+  }, [callVerified, livePaymentCount, seatLocked, selfieVerified]);
 
   async function markCallVerified() {
+    if (requireMobileSelfie()) return;
     if (registrarName.trim().length < 2) { setError('Enter the confirming registrar name.'); return; }
     const line = `[${timestamp()}] CALL VERIFIED: Confirmed via phone call by ${registrarName.trim()}`;
     await persist({ registrar_notes: appendNote(line), ...(String(submission.status).toLowerCase() === 'new' ? { status: 'Called' } : {}) });
   }
 
   async function approvePromo() {
+    if (requireMobileSelfie()) return;
     if (registrarName.trim().length < 2) { setError('Enter the approving registrar name.'); return; }
     const promo = String(rawPayload.promo_name || rawPayload.promoName || rawPayload.discount_label || submission.promo_name || 'Conditional promo');
     await persist({ registrar_notes: appendNote(`[${timestamp()}] PROMO APPROVED: ${promo} verified by ${registrarName.trim()}`) });
   }
 
   async function denyPromo() {
+    if (requireMobileSelfie()) return;
     if (registrarName.trim().length < 2) { setError('Enter the verifying registrar name.'); return; }
     const gross = Number(rawPayload.grossSubtotal ?? rawPayload.gross_subtotal ?? rawPayload.gross_total ?? rawPayload.total ?? 0);
     const scheduleValue = rawPayload.paymentSchedule ?? rawPayload.payment_schedule ?? rawPayload.schedule;
@@ -127,9 +140,9 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
 
   return <section aria-label="Call-before-pay verification" className="mb-3 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-sm">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="text-slate-900">Call-Before-Pay:</strong> <span className={seatLocked ? 'text-emerald-700' : callVerified ? 'text-blue-700' : 'text-amber-700'}>{seatLocked ? 'Seat Locked' : callVerified ? 'Call Verified' : 'Unverified'}</span></div>
-      {!seatLocked && <div className="hidden items-center gap-2 md:flex"><input aria-label="Registrar name" value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} placeholder="Registrar name" className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />{!callVerified ? <button type="button" disabled={busy} onClick={() => void markCallVerified()} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Mark Call Verified</button> : <button type="button" disabled={busy || confirmedPaymentCount < 1} onClick={() => void lockSeat()} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Lock Seat</button>}</div>}
+      {!seatLocked && <div className="flex w-full flex-col items-stretch gap-2 sm:flex-row sm:items-center md:w-auto"><input aria-label="Registrar name" value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} placeholder="Registrar name" className="min-h-11 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm md:w-40" />{!callVerified ? <button type="button" disabled={busy} onClick={() => void markCallVerified()} className="min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Mark Call Verified</button> : <button type="button" disabled={busy || confirmedPaymentCount < 1} onClick={() => void lockSeat()} className="min-h-11 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Lock Seat</button>}</div>}
     </div>
-    {promoPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950"><p className="font-semibold">Pending Promo Verification — payment entry is on hold.</p><div className="mt-2 hidden flex-wrap items-center gap-2 md:flex"><input aria-label="Promo verifying registrar name" value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} placeholder="Registrar name" className="w-40 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs"/><button type="button" disabled={busy} onClick={() => void approvePromo()} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Approve Promo</button><button type="button" disabled={busy} onClick={() => void denyPromo()} className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Deny &amp; Revert to Standard Rate</button></div></div>}
+    {promoPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950"><p className="font-semibold">Pending Promo Verification — payment entry is on hold.</p><div className="mt-2 flex flex-wrap items-center gap-2"><input aria-label="Promo verifying registrar name" value={registrarName} onChange={(event) => setRegistrarName(event.target.value)} placeholder="Registrar name" className="min-h-11 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-sm sm:w-40"/><button type="button" disabled={busy} onClick={() => void approvePromo()} className="min-h-11 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Approve Promo</button><button type="button" disabled={busy} onClick={() => void denyPromo()} className="min-h-11 rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Deny &amp; Revert to Standard Rate</button></div></div>}
     {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
   </section>;
 }
