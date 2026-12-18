@@ -14,6 +14,13 @@ export default function Login() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [sessionMessage, setSessionMessage] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => setLockoutSeconds(seconds => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds > 0]);
 
   useEffect(() => {
     try {
@@ -49,6 +56,7 @@ export default function Login() {
         window.clearTimeout(timeout);
       }
       const result = await response.json().catch(() => ({}));
+      if (response.status === 429) setLockoutSeconds(Math.max(0, Number(result.retryAfter) || Number(response.headers.get('Retry-After')) || 0));
       if (!response.ok) throw new Error(result.error || 'Unable to sign in');
       try {
         window.sessionStorage.setItem(SESSION_AUTH_KEY, 'active');
@@ -65,5 +73,5 @@ export default function Login() {
     }
   }
 
-  return <InstallGate><main className="min-h-screen flex items-center justify-center px-5"><form autoComplete="off" onSubmit={submit} className="login-popout-card w-full max-w-[390px] rounded-2xl border border-[#e5e5ea] bg-white p-9 shadow-sm"><div className="mb-8"><div className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl bg-[#1d1d1f] text-white font-semibold">T.</div><div className="text-xs font-semibold uppercase tracking-[.14em] text-[#86868b]">Registrar workspace</div><h1 className="mt-2 text-3xl font-semibold tracking-tight">The Terminal</h1><p className="mt-2 text-[#86868b]">Enter your shared access password to continue.</p></div>{sessionMessage&&<p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-950">{sessionMessage}</p>}<label className="mb-2 block text-sm font-medium" htmlFor="registrar-session-pass">Password</label><input id="registrar-session-pass" name="registrar_session_pass" autoComplete="new-password" required autoFocus type="password" value={password} onChange={event=>setPassword(event.target.value)} className="w-full rounded-xl border border-[#d2d2d7] px-4 py-3 outline-none focus:border-[#0071e3]" placeholder="Enter password"/><button disabled={busy} className="mt-4 min-h-11 w-full rounded-xl bg-[#0071e3] py-3 font-medium text-white hover:bg-[#0077ed] disabled:opacity-50">{busy?'Signing in…':'Continue'}</button>{error&&<p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}<p className="mt-6 text-center text-xs text-[#86868b]">Private workspace · Session-only access</p></form><div className="mobile-landscape-guard" role="status" aria-live="polite"><div><span aria-hidden="true">↻</span><h2>Rotate Device to Portrait</h2><p>The Terminal is designed for portrait use on mobile devices.</p></div></div><footer className="login-copyright">Cordillera School of Digital Arts, Inc. All Rights Reserved 2027.</footer></main></InstallGate>;
+  return <InstallGate><main className="min-h-screen flex items-center justify-center px-5"><form autoComplete="off" onSubmit={submit} className="login-popout-card w-full max-w-[390px] rounded-2xl border border-[#e5e5ea] bg-white p-9 shadow-sm"><div className="mb-8"><div className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl bg-[#1d1d1f] text-white font-semibold">T.</div><div className="text-xs font-semibold uppercase tracking-[.14em] text-[#86868b]">Registrar workspace</div><h1 className="mt-2 text-3xl font-semibold tracking-tight">The Terminal</h1><p className="mt-2 text-[#86868b]">Enter your shared access password to continue.</p></div>{sessionMessage&&<p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-950">{sessionMessage}</p>}<label className="mb-2 block text-sm font-medium" htmlFor="registrar-session-pass">Password</label><input id="registrar-session-pass" name="registrar_session_pass" autoComplete="new-password" required autoFocus type="password" value={password} onChange={event=>setPassword(event.target.value)} className="w-full rounded-xl border border-[#d2d2d7] px-4 py-3 outline-none focus:border-[#0071e3]" placeholder="Enter password"/><button disabled={busy||lockoutSeconds>0} className="mt-4 min-h-11 w-full rounded-xl bg-[#0071e3] py-3 font-medium text-white hover:bg-[#0077ed] disabled:opacity-50">{busy?'Signing in…':'Continue'}</button>{error&&<p role="alert" className="mt-3 text-sm text-red-600">{error}{lockoutSeconds>0&&<span className="mt-1 block font-medium">Login available in {Math.floor(lockoutSeconds/60)}:{String(lockoutSeconds%60).padStart(2,'0')}.</span>}</p>}<p className="mt-6 text-center text-xs text-[#86868b]">Private workspace · Session-only access</p></form><div className="mobile-landscape-guard" role="status" aria-live="polite"><div><span aria-hidden="true">↻</span><h2>Rotate Device to Portrait</h2><p>The Terminal is designed for portrait use on mobile devices.</p></div></div><footer className="login-copyright">Cordillera School of Digital Arts, Inc. All Rights Reserved 2027.</footer></main></InstallGate>;
 }
