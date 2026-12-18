@@ -93,8 +93,8 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     const baseImageCid = campaignArtworkBuffer ? 'cid:csda-ad-banner' : campaignArtworkUrl;
     const imageGridForAttachments = Array.isArray(campaign.image_grid) ? campaign.image_grid as Array<{row:number;col:number;src:string}> : [];
     const campaignImageAttachments = [
-      ...(campaignArtworkData ? [{ filename: 'csda-ad-banner.jpg', content: campaignArtworkData.buffer, contentType: campaignArtworkData.mimeType, cid: 'csda-ad-banner', contentDisposition: 'inline' as const }] : []),
-      ...imageGridForAttachments.flatMap((tile) => { const parsed=parseImageDataUri(tile.src); return parsed ? [{ filename: `csda-ad-tile-${tile.row}-${tile.col}.jpg`, content: parsed.buffer, contentType: 'image/jpeg', cid: `csda-ad-tile-${tile.row}-${tile.col}`, contentDisposition: 'inline' as const }] : []; }),
+      ...(campaignArtworkData ? [{ filename: 'csda-ad-banner.jpg', content: campaignArtworkData.buffer, contentType: 'image/jpeg', cid: 'csda-ad-banner', contentDisposition: 'inline' as const }] : []),
+      ...imageGridForAttachments.flatMap((tile) => { const parsed=parseImageDataUri(tile.src); return parsed ? [{ filename: `csda-ad-tile-${tile.row}-${tile.col}.${parsed.mimeType === 'image/png' ? 'png' : parsed.mimeType === 'image/webp' ? 'webp' : 'jpg'}`, content: parsed.buffer, contentType: parsed.mimeType, cid: `csda-ad-tile-${tile.row}-${tile.col}`, contentDisposition: 'inline' as const }] : []; }),
     ];
     let hasMoreQueued = queuedCount > 0;
     while (hasMoreQueued && remainingToday > 0 && Date.now() < runnerDeadline) {

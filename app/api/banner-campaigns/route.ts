@@ -220,24 +220,21 @@ export async function PATCH(request: NextRequest) {
   const destinationIsValid = !destination_url || isValidHttpUrl(destination_url);
   if (!destinationIsValid || (launchNow && (!subject || !audience_ids.length))) return NextResponse.json({ error: 'A supplied destination URL must be valid; launching also requires a subject and at least one audience.' }, { status: 400 });
   const campaignDestinationUrl = destination_url;
-  if (launchNow && image_link_mode === 'hotspots' && (!hotspots.some((spot: any) => isValidHotspotTarget(spot.url)) || !image_grid.length || image_grid.some((tile: any) => typeof tile.linkUrl !== 'string' || (tile.linkUrl && !isValidHotspotTarget(tile.linkUrl))))) return NextResponse.json({ error: 'Add at least one hotspot with a valid target URL and compiled image grid.' }, { status: 400 });
+  if (launchNow && image_link_mode === 'hotspots' && (!hotspots.some((spot: any) => isValidHotspotTarget(spot.url)) || !image_grid.length || image_grid.some((tile: any) => !tile || !isValidBannerImage(tile.src) || typeof tile.linkUrl !== 'string' || (tile.linkUrl && !isValidHotspotTarget(tile.linkUrl))))) return NextResponse.json({ error: 'Add at least one hotspot with a valid target URL and compiled image grid.' }, { status: 400 });
   if (launchNow && fallback_image_url && !/^https?:\/\//i.test(fallback_image_url)) return NextResponse.json({ error: 'Fallback URL must be valid.' }, { status: 400 });
 
   const safeDailyCap = Math.min(Number(payload.daily_cap) || 420, 450);
   const dailyPercent = Math.min(100, Math.max(1, Number(payload.daily_percent) || 70));
-  const fields = { title, subject, headline: String(payload.headline || '').trim(), body_text: String(payload.body_text || '').trim(), cta_label: destination_url ? cta_label : launchNow ? '' : cta_label, destination_url: campaignDestinationUrl, image_url: payload.clear_image === true ? null : (typeof imageUrlValue === 'string' && imageUrlValue.trim() ? imageUrlValue.trim() : existing.image_url || null), sender_name, sender_email: sender, audience_ids, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, daily_cap: safeDailyCap, daily_percent: dailyPercent, daily_target: 0, sent_count: 0, total_recipients: 0 };
+  const fields = { title, subject, headline: String(payload.headline || '').trim(), body_text: String(payload.body_text || '').trim(), cta_label: destination_url ? cta_label : launchNow ? '' : cta_label, destination_url: campaignDestinationUrl, image_url: payload.clear_image === true ? '' : (typeof imageUrlValue === 'string' && imageUrlValue.trim() ? imageUrlValue.trim() : existing.image_url || ''), sender_name, sender_email: sender, audience_ids, image_link_mode, whole_image_url, fallback_image_url, hotspots, image_grid, daily_cap: safeDailyCap, daily_percent: dailyPercent, daily_target: 0, sent_count: 0, total_recipients: 0 };
   const { data: saved, error: saveError } = await supabase.from('banner_campaigns').update({ ...fields, image_grid, status: launchNow ? 'preparing' : 'draft', completed_at: null }).eq('id', payload.id).in('status', ['draft', 'paused']).select('*').maybeSingle();
   if (saveError) return NextResponse.json({ error: 'Could not save campaign changes.' }, { status: 500 });
   if (!saved) return NextResponse.json({ error: 'Campaign changed state and is no longer editable.' }, { status: 409 });
-  const oldGrid = Array.isArray(existing.image_grid) ? existing.image_grid : [];
   if (launchNow) {
-    if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid))
     prepareCampaignAfterResponse(String(payload.id), request.nextUrl.origin);
     return NextResponse.json({ campaign: saved });
   }
   const { error: deleteRecipientsError } = await supabase.from('banner_campaign_recipients').delete().eq('campaign_id', payload.id);
   if (deleteRecipientsError) return NextResponse.json({ error: 'Draft saved, but old queued recipients could not be cleared.' }, { status: 500 });
-  if (JSON.stringify(oldGrid) !== JSON.stringify(image_grid))
   return NextResponse.json({ campaign: saved });
 }
 
