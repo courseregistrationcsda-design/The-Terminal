@@ -25,8 +25,24 @@ async function reconcileCampaignSentCount(campaignId: string) {
   if (updateError) throw new Error('Unable to save reconciled campaign sent count.');
   return count || 0;
 }
-export async function recoverStaleBannerPreparations() { const cutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString(); const { error } = await supabase.from('banner_campaigns').update({ status: 'failed', preparation_error: PREPARATION_INTERRUPTED, completed_at: new Date().toISOString(), campaign_request_key: null }).eq('status', 'preparing').lt('created_at', cutoff); if (error) throw new Error('Unable to recover interrupted Banner campaign preparation.'); }
+export async function recoverStaleBannerPreparations() { const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString(); const { error } = await supabase.from('banner_campaigns').update({ status: 'failed', preparation_error: PREPARATION_INTERRUPTED, completed_at: new Date().toISOString(), campaign_request_key: null }).eq('status', 'preparing').lt('created_at', cutoff); if (error) throw new Error('Unable to recover interrupted Banner campaign preparation.'); }
 export async function recoverStaleBannerRecipients() { const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString(); const message = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.'; const [stale, unstamped] = await Promise.all([supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').lt('processing_started_at', cutoff), supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').is('processing_started_at', null)]); if (stale.error || unstamped.error) throw new Error('Unable to mark interrupted recipients uncertain.'); }
+async function fetchInlinePoster(url: string) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || !/\.webp(?:$|\?)/i.test(parsed.pathname)) return null;
+    const response = await fetch(parsed, { signal: AbortSignal.timeout(8000), headers: { accept: 'image/webp' } });
+    if (!response.ok) return null;
+    const declaredSize = Number(response.headers.get('content-length') || 0);
+    if (declaredSize > 10 * 1024 * 1024) return null;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length < 12 || bytes.length > 10 * 1024 * 1024 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') return null;
+    return bytes;
+  } catch { return null; }
+}
+function plainText(value: string) { return value.replace(/\r/g, '').replace(/[\t ]+\n/g, '\n').trim(); }
+const csdaFooter = 'Cordillera School of Digital Arts · Baguio City, Philippines · Reply "STOP" anytime to opt out.';
+
 function createMailer() {
   const user = process.env.SMTP_USER || process.env.GMAIL_USER;
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
@@ -76,6 +92,8 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     if (queuedBeforeError) throw new Error('Unable to check queued campaign recipients.');
     queuedCount = queuedBefore || 0;
     let transport: nodemailer.Transporter | null = null;
+    const campaignArtworkUrl = typeof campaign.image_url === 'string' && campaign.image_url.startsWith('https://') && /\.webp(?:$|\?)/i.test(campaign.image_url) ? campaign.image_url : '';
+    const inlinePosterBuffer = campaignArtworkUrl ? await fetchInlinePoster(campaignArtworkUrl) : null;
     let hasMoreQueued = queuedCount > 0;
     while (hasMoreQueued && remainingToday > 0 && Date.now() < runnerDeadline) {
       const queuedAtBatchStart = queuedCount;
@@ -101,12 +119,14 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const name = String(recipient.name || 'Friend');
         const headline = String(campaign.headline || '');
         const destination = String(campaign.destination_url || '');
-        const imageUrl = typeof campaign.image_url === 'string' && campaign.image_url.startsWith('https://') && /\.webp(?:$|\?)/i.test(campaign.image_url) ? campaign.image_url : '';
+        const imageUrl = campaignArtworkUrl;
         const imageMode = String(campaign.image_link_mode || 'none');
         const wholeImageUrl = String(campaign.whole_image_url || destination);
         const imageGrid = Array.isArray(campaign.image_grid) ? (campaign.image_grid as Array<{row:number;col:number;width:number;src:string;linkUrl:string;alt?:string}>).filter((tile)=>Number.isInteger(tile.row)&&tile.row>=0&&Number.isInteger(tile.col)&&tile.col>=0&&Number.isInteger(tile.width)&&tile.width>=1&&tile.width<=600&&typeof tile.src==='string'&&/^https:\/\//i.test(tile.src)&&typeof tile.linkUrl==='string'&&(!tile.linkUrl||/^https?:\/\//i.test(tile.linkUrl))).map((tile)=>({...tile,alt:String(tile.alt||'Promotional artwork').slice(0,200)})) : [];
         const hotspotTable = imageGrid.length ? `<table cellpadding="0" cellspacing="0" border="0" width="600" style="border-collapse:collapse;width:100%;max-width:600px"><tbody>${Array.from(new Set(imageGrid.map((tile)=>tile.row))).sort((a,b)=>a-b).map((row)=>`<tr>${imageGrid.filter((tile)=>tile.row===row).sort((a,b)=>a.col-b.col).map((tile)=>{const safeWidth=Math.max(1,Math.min(600,Math.floor(Number(tile.width))));return `<td width="${safeWidth}" style="padding:0;width:${safeWidth}px;line-height:0;font-size:0;border:0">${tile.linkUrl?`<a href="${escapeHtml(tile.linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tile.alt||'Artwork hotspot')}">`:''}<img src="${escapeHtml(tile.src)}" alt="${escapeHtml(tile.alt||headline||'Promotional artwork')}" width="${safeWidth}" style="display:block;width:${safeWidth}px;max-width:100%;height:auto;border:0;line-height:0;font-size:0"/>${tile.linkUrl?'</a>':''}</td>`}).join('')}</tr>`).join('')}</tbody></table>` : '';
-        const image = imageUrl ? imageMode==='hotspots'&&hotspotTable ? hotspotTable : imageMode==='whole'&&/^https?:\/\//i.test(wholeImageUrl) ? `<a href="${escapeHtml(wholeImageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(headline||'Promotional artwork')}" width="600" style="width:100%;max-width:600px;height:auto;border:0;border-radius:10px;display:block;line-height:0;font-size:0"/></a>` : `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(headline||'Promotional artwork')}" width="600" style="width:100%;max-width:600px;height:auto;border:0;border-radius:10px;display:block;line-height:0;font-size:0"/>` : '';
+        const imageSrc = inlinePosterBuffer ? 'cid:csda-banner-artwork' : imageUrl;
+        const posterImage = imageUrl ? `<img src="${escapeHtml(imageSrc)}" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0;" alt="${escapeHtml(headline||'CSDA campaign poster')}"/>` : '';
+        const image = imageUrl ? imageMode==='hotspots'&&hotspotTable ? hotspotTable : imageMode==='whole'&&/^https?:\/\//i.test(wholeImageUrl) ? `<a href="${escapeHtml(wholeImageUrl)}" target="_blank" rel="noopener noreferrer">${posterImage}</a>` : posterImage : '';
         const body = String(campaign.body_text || '').replace(/\{name\}/gi, name);
         const ctaLabel = typeof campaign.cta_label === 'string' ? campaign.cta_label.trim() : '';
         const includeCta = Boolean(ctaLabel && destination.trim());
@@ -114,7 +134,9 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const safeSenderName = String(campaign.sender_name || 'Cordillera School of Digital Arts').replace(/[\"\r\n]/g, '').trim() || 'Cordillera School of Digital Arts';
         const headlineBlock = headline.trim() ? `<h1 style="font-size:24px">${escapeHtml(headline)}</h1>` : '';
         const bodyBlock = body.trim() ? `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>` : '';
-        const html = `<div style="font:16px/1.6 Arial,sans-serif;color:#172033;max-width:600px;margin:auto">${image}<p>Hi ${escapeHtml(name)},</p>${headlineBlock}${bodyBlock}${ctaBlock}<hr style="border:0;border-top:1px solid #e2e8f0;margin-top:32px"><p style="font-size:12px;color:#64748b">CSDA announcements · <a href="${escapeHtml(unsubscribe)}">Unsubscribe</a></p></div>`;
+        const preheader = plainText(String(body || headline || campaign.subject || '').replace(/\{name\}/gi, name)).slice(0, 180);
+        const html = `<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;background:#f4f6f8"><tbody><tr><td align="center" style="padding:20px 10px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:collapse;background:#ffffff;font:16px/1.6 Arial,sans-serif;color:#172033"><tbody><tr><td style="padding:24px">${image}<p>Hi ${escapeHtml(name)},</p>${headlineBlock}${bodyBlock}${ctaBlock}<hr style="border:0;border-top:1px solid #e2e8f0;margin-top:32px"><p style="font-size:12px;color:#64748b">${escapeHtml(csdaFooter)} <a href="${escapeHtml(unsubscribe)}" style="color:#64748b">Unsubscribe</a></p></td></tr></tbody></table></td></tr></tbody></table>`;
+        const text = [`Hi ${name},`, headline, body, includeCta ? `${ctaLabel}: ${destination}` : '', csdaFooter, `Unsubscribe: ${unsubscribe}`].filter(Boolean).join('\n\n');
         const { data: finalCampaignState, error: finalStateError } = await supabase.from('banner_campaigns').select('status').eq('id', campaign.id).maybeSingle();
         if (finalStateError) throw new Error('Unable to verify campaign status before send.');
         if (!finalCampaignState || finalCampaignState.status !== 'sending') break;
@@ -125,7 +147,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         if (sendStateError) { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); throw new Error('Unable to verify campaign status before sending.'); }
         if (!sendState || sendState.status !== 'sending') { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); break; }
         try {
-          await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text: `Hi ${name},\n\n${headline}\n\n${body}${includeCta ? `\n\n${ctaLabel}: ${destination}` : ''}\n\nUnsubscribe: ${unsubscribe}`, html, headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+          await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text, html, ...(inlinePosterBuffer ? { attachments: [{ filename: 'csda-poster.webp', content: inlinePosterBuffer, contentType: 'image/webp', cid: 'csda-banner-artwork', contentDisposition: 'inline' as const }] } : {}), headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
         } catch (sendError) {
           await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.' }).eq('id', recipient.id).eq('status', 'processing');
           continue;

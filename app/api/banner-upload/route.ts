@@ -30,5 +30,5 @@ export async function POST(request: NextRequest) {
   const { error } = await storage.from('banner-ads').upload(path, imageBuffer, { contentType: 'image/webp', upsert: true });
   if (error) return NextResponse.json({ error: `Banner image upload failed: ${error.message || 'Supabase Storage rejected the file.'}` }, { status: 502 });
   const { data } = storage.from('banner-ads').getPublicUrl(path);
-  return NextResponse.json({ url: data.publicUrl }, { status: 201 });
+  return NextResponse.json({ url: data.publicUrl, publicUrl: data.publicUrl }, { status: 201 });
 }

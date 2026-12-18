@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.13',
-  summary: 'Hardened login password security in app/login/page.tsx, upgraded mobile submission cards, footer summary strip, and selfie-verified mobile finance, and fixed banner-ads storage RLS upload permanently.'
+  version: '2.8.14',
+  summary: 'Fixed Banner .webp image persistence and non-blocking campaign launch; upgraded graphic embedding with inline CID + HTTPS fallback, Stripo-grade 600px email-safe tables, plain-text/preheader compliance, Desktop/Mobile live preview, and three one-click starter presets.'
 };
