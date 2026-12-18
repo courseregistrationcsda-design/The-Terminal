@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { proofFromSessionStorage } from '@/lib/vaultProof';
 import { recalculateRemainingSchedule, type ScheduleTranche } from '@/lib/scheduleCascade';
 
 type PaymentRow = {
@@ -52,6 +53,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [registrarName, setRegistrarName] = useState('');
+  useEffect(() => { const proof = proofFromSessionStorage(); if (proof && selfieVerified) setRegistrarName(proof.registrar_name); }, [selfieVerified]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState('');
   const [error, setError] = useState('');
@@ -137,7 +139,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
   function handleOpenConfirmModal(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (typeof window !== 'undefined' && window.innerWidth < 768 && !selfieVerified) { setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
+    if (!selfieVerified) { setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
     if (promoHoldActive) { setError('Payment entry is on hold until the conditional promo is verified or reverted.'); return; }
     if (!callVerified) { setError('Verify the enrollment by phone before recording a payment.'); return; }
     setError('');
@@ -154,7 +156,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   }
 
   async function confirmPermanentRecord() {
-    if (typeof window !== 'undefined' && window.innerWidth < 768 && !selfieVerified) { setConfirmOpen(false); setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
+    if (!selfieVerified) { setConfirmOpen(false); setError('Live Registrar Selfie verification is required before recording a payment.'); onRequireSelfieVerification?.(); return; }
     if (promoHoldActive || !callVerified) { setConfirmOpen(false); setError(promoHoldActive ? 'Payment entry is on hold until the conditional promo is resolved.' : 'Verify the enrollment by phone before recording a payment.'); return; }
     if (registrarName.trim().length < 2 || saving) return;
     setSaving(true);
@@ -168,6 +170,12 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
     body.set('or_reference', orReference.trim());
     body.set('amount', String(Number(amount)));
     body.set('confirmed_by', registrarName.trim());
+    const vaultProof = proofFromSessionStorage();
+    if (vaultProof) {
+      body.set('registrar_name', vaultProof.registrar_name);
+      body.set('selfie_path', vaultProof.selfie_path);
+      body.set('selfie_url', vaultProof.selfie_url);
+    }
     body.set('net_total', String(netTotal));
     body.set('originalSchedule', JSON.stringify(originalSchedule));
     body.set('revisedSchedule', JSON.stringify(previewSchedule));
@@ -253,7 +261,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
         <label className="text-[10px] font-medium text-zinc-600">OR / Reference #<input required value={orReference} onChange={(event) => setOrReference(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <label className="text-[10px] font-medium text-zinc-600">Amount ₱<input required min="0.01" step="0.01" type="number" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-xs" /></label>
         <div className="flex min-w-0 flex-col justify-end gap-1 text-[10px] font-medium text-zinc-600"><label htmlFor={`receipt-${submissionId}`} className="cursor-pointer">Attach Deposit Slip</label><input id={`receipt-${submissionId}`} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void handleReceiptChange(event.target.files?.[0])} className="w-full min-w-0 text-[10px] file:mr-2 file:rounded-md file:border-0 file:bg-white file:px-2 file:py-2 file:text-[10px] file:font-semibold" />{receiptFile && <div className="flex min-w-0 items-center gap-2 rounded-md border bg-white p-1.5"><span className="truncate" title={receiptFile.name}>{receiptFile.name} · {(receiptFile.size / 1024).toFixed(0)} KB WebP</span><button type="button" onClick={() => setReceiptFile(null)} aria-label="Clear deposit slip" className="ml-auto shrink-0 rounded px-1.5 text-sm text-zinc-600 hover:bg-zinc-100">×</button></div>}</div>
-        <button type="submit" disabled={!callVerified || promoHoldActive || (typeof window !== 'undefined' && window.innerWidth < 768 && !selfieVerified)} className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">+ Record Payment · Add</button>
+        <button type="submit" disabled={!callVerified || promoHoldActive || !selfieVerified} className="tactile-btn tactile-btn--light self-end rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">+ Record Payment · Add</button>
       </form>
       {error && <div role="alert" className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     </div>

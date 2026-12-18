@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { proofFromSessionStorage } from '@/lib/vaultProof';
 
 type Submission = Record<string, any>;
 type Props = { submission: Submission; confirmedPaymentCount: number; standardRate?: number; totalPaid?: number; selfieVerified?: boolean; onRequireSelfieVerification?: () => void; onSubmissionChange: (values: Partial<Submission>) => void };
@@ -42,7 +43,7 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
   const promoPending = isPromoPending(submission);
   const rawPayload = useMemo(() => rawOf(submission), [submission]);
   const requireMobileSelfie = () => {
-    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches && !selfieVerified) {
+    if (!selfieVerified || !proofFromSessionStorage()) {
       setError('Capture a live registrar selfie in the Payment & Audit Vault before confirming this enrollment.');
       onRequireSelfieVerification?.();
       return true;
@@ -53,9 +54,10 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
   const persist = async (values: Partial<Submission>) => {
     setBusy(true); setError('');
     try {
+      const proof = proofFromSessionStorage();
       const response = await fetch('/api/data', {
         method: 'PATCH', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values }),
+        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values, ...(proof || {}) }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to save verification update.');

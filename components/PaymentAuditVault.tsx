@@ -11,7 +11,7 @@ type Props = { submissionId: string; referenceId: string; studentName: string; p
 const bytesLimit = 5 * 1024 * 1024;
 const VAULT_SESSION_KEY = 'csda_vault_verified_session_v1';
 const VAULT_SESSION_TTL_MS = 15 * 60 * 1000;
-type VaultSession = { registrarName: string; selfiePath: string; selfieUrl: string; expiresAt: number };
+type VaultSession = { submissionId: string; registrarName: string; selfiePath: string; selfieUrl: string; expiresAt: number };
 const money = (value: number) => `₱${(Number(value) || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function PaymentAuditVault({ submissionId, referenceId, studentName, parentName, parentEmail, appId, netTotal, originalSchedule, onOpen, onVerificationChange }: Props) {
@@ -173,7 +173,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     try {
       const audit = await logAction('VAULT_OPEN', proofFile);
       setSelfieFile(proofFile);
-      const session: VaultSession = { registrarName: registrarName.trim(), selfiePath: audit.selfie_path, selfieUrl: audit.selfie_url, expiresAt: Date.now() + VAULT_SESSION_TTL_MS };
+      const session: VaultSession = { submissionId: String(submissionId), registrarName: registrarName.trim(), selfiePath: audit.selfie_path, selfieUrl: audit.selfie_url, expiresAt: Date.now() + VAULT_SESSION_TTL_MS };
       sessionStorage.setItem(VAULT_SESSION_KEY, JSON.stringify(session));
       setVaultSession(session);
       await refreshVault();
@@ -199,7 +199,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     setError('');
     let session: VaultSession | null = null;
     try { const stored = sessionStorage.getItem(VAULT_SESSION_KEY); if (stored) session = JSON.parse(stored) as VaultSession; } catch { session = null; }
-    if (session && Date.now() < session.expiresAt && session.registrarName && session.selfiePath && session.selfieUrl) {
+    if (session && session.submissionId === String(submissionId) && Date.now() < session.expiresAt && session.registrarName && session.selfiePath && session.selfieUrl) {
       setVaultSession(session);
       setRegistrarName(session.registrarName);
       setUnlocked(true);

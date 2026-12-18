@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { hasActiveVaultProof } from '@/lib/vaultProof';
+import sharp from 'sharp';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,6 +44,8 @@ export async function POST(request: NextRequest) {
     const selfie_url = typeof payload.selfie_url === 'string' ? payload.selfie_url.trim() : '';
     if (!submission_id || !reference_id || registrar_name.length < 2 || !selfie_path || !selfie_url) return responseError('submission_id, reference_id, registrar_name, selfie_path, and selfie_url are required.', 400);
     const action_type = typeof payload.action_type === 'string' && payload.action_type ? payload.action_type : 'VAULT_OPEN_SESSION';
+    if (action_type !== 'VAULT_OPEN_SESSION') return responseError('JSON audit events are only accepted for an existing verified vault session.', 400);
+    if (!await hasActiveVaultProof(submission_id, { registrar_name, selfie_path, selfie_url })) return responseError('An active verified .webp selfie record is required for this submission.', 403);
     const accessed_at = new Date().toISOString();
     const user_agent = request.headers.get('user-agent') || '';
     const { data: insertedRow, error: insertError } = await supabase.from('submission_vault_audits').insert({ submission_id, reference_id, registrar_name, action_type, selfie_path, selfie_url, user_agent, accessed_at }).select('*').single();
@@ -70,11 +74,17 @@ export async function POST(request: NextRequest) {
   if (registrar_name.length < 2) return responseError('Registrar full name is required.', 400);
   if (action_type !== 'VAULT_OPEN' && action_type !== 'PRINT_VERSION') return responseError('Invalid action_type.', 400);
   if (!(selfie instanceof File) || selfie.size <= 0) return responseError('A registrar selfie is required.', 400);
-  if (selfie.type !== 'image/webp') return responseError('Registrar selfie must be in .webp format.', 400);
+  if (selfie.type !== 'image/webp' || !selfie.name.toLowerCase().endsWith('.webp')) return responseError('Registrar selfie must be in .webp format.', 400);
   if (selfie.size > MAX_SELFIE_BYTES) return responseError('Registrar selfie must be 5 MB or smaller.', 400);
+  const selfieBytes = Buffer.from(await selfie.arrayBuffer());
+  if (selfieBytes.length < 12 || selfieBytes.toString('ascii', 0, 4) !== 'RIFF' || selfieBytes.toString('ascii', 8, 12) !== 'WEBP') return responseError('Registrar selfie must be a valid WebP image.', 400);
+  try {
+    const metadata = await sharp(selfieBytes, { failOn: 'error' }).metadata();
+    if (metadata.format !== 'webp' || !metadata.width || !metadata.height || metadata.width * metadata.height > 40_000_000) return responseError('Registrar selfie must be a valid WebP image.', 400);
+  } catch { return responseError('Registrar selfie must be a valid WebP image.', 400); }
 
   const selfie_path = `audit-selfies/${safeSegment(reference_id)}/${Date.now()}_${crypto.randomUUID()}.webp`;
-  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(selfie_path, await selfie.arrayBuffer(), {
+  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(selfie_path, selfieBytes, {
     contentType: 'image/webp', upsert: false,
   });
   if (uploadError) return responseError('Unable to store registrar selfie.', 500);
