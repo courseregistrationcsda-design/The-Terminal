@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.14',
-  summary: 'Fixed Banner .webp image persistence and non-blocking campaign launch; upgraded graphic embedding with inline CID + HTTPS fallback, Stripo-grade 600px email-safe tables, plain-text/preheader compliance, Desktop/Mobile live preview, and three one-click starter presets.'
+  version: '2.8.15',
+  summary: 'Fixed Banner image_url state/payload mismatch, added live composer thumbnail preview, and switched outgoing email graphics to direct HTTPS rendering so Gmail displays .webp posters reliably.'
 };
