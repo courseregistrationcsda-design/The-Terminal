@@ -147,27 +147,46 @@ function Status({status}: {status:any}){const s=String(status||'New');const key=
 function csvCell(v:any){return `"${String(v??'').replaceAll('"','""')}"`}function safeParse(v:string){try{return JSON.parse(v)}catch{return v}}
 const SESSION_AUTH_KEY='terminal_session_auth';
 const SESSION_ACTIVITY_KEY='terminal_session_last_activity';
+const SESSION_LOCKED_KEY='terminal_session_locked';
 const SESSION_LOCK_MESSAGE='Session locked after 15 minutes of inactivity. Enter your password to continue.';
 const SESSION_IDLE_TIMEOUT_MS=15*60*1000;
 export default function Home(){
  const [isAuthenticated,setIsAuthenticated]=useState(false),[password,setPassword]=useState(''),[loginError,setLoginError]=useState(''),[busy,setBusy]=useState(false),[sessionMessage,setSessionMessage]=useState('');
- useEffect(()=>{let cancelled=false;try{window.localStorage.removeItem('terminal_session')}catch{}try{window.sessionStorage.removeItem('terminal_session');const marker=window.sessionStorage.getItem(SESSION_AUTH_KEY);const active=marker==='active';const lastActivity=Number(window.sessionStorage.getItem(SESSION_ACTIVITY_KEY)||0);if(marker===null){void fetch('/api/data?table=terminal_settings',{cache:'no-store'}).then(response=>{if(cancelled)return;if(!response.ok){setIsAuthenticated(false);return}window.sessionStorage.setItem(SESSION_AUTH_KEY,'active');window.sessionStorage.setItem(SESSION_ACTIVITY_KEY,String(Date.now()));setIsAuthenticated(true)}).catch(()=>{if(!cancelled)setIsAuthenticated(false)})}else if(active&&lastActivity&&lastActivity<=Date.now()&&Date.now()-lastActivity<SESSION_IDLE_TIMEOUT_MS)setIsAuthenticated(true);else{window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);setIsAuthenticated(false);if(active){setSessionMessage(SESSION_LOCK_MESSAGE);void fetch('/api/logout',{method:'POST'}).catch(()=>undefined)}}}catch{setIsAuthenticated(false)}return()=>{cancelled=true}},[]);
+ useEffect(()=>{let cancelled=false;try{window.localStorage.removeItem('terminal_session')}catch{}try{
+  window.sessionStorage.removeItem('terminal_session');
+  const marker=window.sessionStorage.getItem(SESSION_AUTH_KEY);
+  const lockState=window.sessionStorage.getItem(SESSION_LOCKED_KEY);
+  const lastActivity=Number(window.sessionStorage.getItem(SESSION_ACTIVITY_KEY)||0);
+  if(lockState){if(lockState==='idle')setSessionMessage(SESSION_LOCK_MESSAGE);return()=>{cancelled=true}}
+  if(marker==='active'&&(!lastActivity||lastActivity>Date.now()||Date.now()-lastActivity>=SESSION_IDLE_TIMEOUT_MS)){
+   window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);window.sessionStorage.setItem(SESSION_LOCKED_KEY,'idle');setSessionMessage(SESSION_LOCK_MESSAGE);void fetch('/api/logout',{method:'POST'}).catch(()=>undefined);return()=>{cancelled=true};
+  }
+  void fetch('/api/data?table=terminal_settings',{cache:'no-store'}).then(response=>{
+   if(cancelled)return;
+   if(!response.ok){window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);setIsAuthenticated(false);return}
+   if(marker!=='active'){window.sessionStorage.setItem(SESSION_AUTH_KEY,'active');window.sessionStorage.setItem(SESSION_ACTIVITY_KEY,String(Date.now()))}
+   setIsAuthenticated(true);
+  }).catch(()=>{if(!cancelled)setIsAuthenticated(false)});
+ }catch{setIsAuthenticated(false)}return()=>{cancelled=true}},[]);
+ useEffect(()=>{
+  const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('terminal-session-security'):null;
+  if(channel)channel.onmessage=event=>{if(event.data==='logout'||event.data==='idle-lock'){try{window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);window.sessionStorage.removeItem('terminal_session');window.sessionStorage.setItem(SESSION_LOCKED_KEY,event.data==='idle-lock'?'idle':'logout')}catch{}setIsAuthenticated(false);setPassword('');setLoginError('');setSessionMessage(event.data==='idle-lock'?SESSION_LOCK_MESSAGE:'')}};
+  return()=>channel?.close();
+ },[]);
  useEffect(()=>{
   if(!isAuthenticated)return;
   let timer:number|undefined;
-  const clearSession=(showLockMessage:boolean,broadcast:boolean)=>{if(timer)window.clearTimeout(timer);try{window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);window.sessionStorage.removeItem('terminal_session')}catch{}setIsAuthenticated(false);setPassword('');setLoginError('');setSessionMessage(showLockMessage?SESSION_LOCK_MESSAGE:'');if(broadcast)channel?.postMessage('logout');if(showLockMessage)void fetch('/api/logout',{method:'POST'}).catch(()=>undefined)};
-  const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('terminal-session-security'):null;
+  const clearSession=(showLockMessage:boolean,broadcast:boolean)=>{if(timer)window.clearTimeout(timer);try{window.sessionStorage.removeItem(SESSION_AUTH_KEY);window.sessionStorage.removeItem(SESSION_ACTIVITY_KEY);window.sessionStorage.removeItem('terminal_session')}catch{}setIsAuthenticated(false);setPassword('');setLoginError('');setSessionMessage(showLockMessage?SESSION_LOCK_MESSAGE:'');try{window.sessionStorage.setItem(SESSION_LOCKED_KEY,showLockMessage?'idle':'logout')}catch{}if(broadcast){const signal=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('terminal-session-security'):null;signal?.postMessage(showLockMessage?'idle-lock':'logout');signal?.close()}if(showLockMessage)void fetch('/api/logout',{method:'POST'}).catch(()=>undefined)};
   const reset=()=>{if(timer)window.clearTimeout(timer);try{window.sessionStorage.setItem(SESSION_ACTIVITY_KEY,String(Date.now()))}catch{}timer=window.setTimeout(()=>clearSession(true,true),SESSION_IDLE_TIMEOUT_MS)};
   const events:Array<keyof WindowEventMap>=['pointerdown','pointermove','mousedown','keydown','touchstart','scroll'];
   events.forEach(event=>window.addEventListener(event,reset,{passive:true}));
   const lastActivity=Number(window.sessionStorage.getItem(SESSION_ACTIVITY_KEY)||0);const remaining=lastActivity&&lastActivity<=Date.now()?SESSION_IDLE_TIMEOUT_MS-(Date.now()-lastActivity):0;
   if(remaining>0)timer=window.setTimeout(()=>clearSession(true,true),remaining);else clearSession(true,true);
   const manualLogout=()=>clearSession(false,true);
-  if(channel)channel.onmessage=event=>{if(event.data==='logout')clearSession(false,false)};
   window.addEventListener('terminal:logout',manualLogout);
-  return()=>{if(timer)window.clearTimeout(timer);events.forEach(event=>window.removeEventListener(event,reset));window.removeEventListener('terminal:logout',manualLogout);channel?.close()};
+  return()=>{if(timer)window.clearTimeout(timer);events.forEach(event=>window.removeEventListener(event,reset));window.removeEventListener('terminal:logout',manualLogout)};
  },[isAuthenticated]);
- async function signIn(event:React.FormEvent<HTMLFormElement>){event.preventDefault();if(busy)return;setBusy(true);setLoginError('');try{const response=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to sign in');window.sessionStorage.setItem(SESSION_AUTH_KEY,'active');window.sessionStorage.setItem(SESSION_ACTIVITY_KEY,String(Date.now()));window.sessionStorage.removeItem('terminal_session');setPassword('');setSessionMessage('');setIsAuthenticated(true)}catch(error){setLoginError(error instanceof Error?error.message:'Unable to sign in')}finally{setBusy(false)}}
+ async function signIn(event:React.FormEvent<HTMLFormElement>){event.preventDefault();if(busy)return;setBusy(true);setLoginError('');try{const response=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to sign in');window.sessionStorage.setItem(SESSION_AUTH_KEY,'active');window.sessionStorage.setItem(SESSION_ACTIVITY_KEY,String(Date.now()));window.sessionStorage.removeItem(SESSION_LOCKED_KEY);window.sessionStorage.removeItem('terminal_session');setPassword('');setSessionMessage('');setIsAuthenticated(true)}catch(error){setLoginError(error instanceof Error?error.message:'Unable to sign in')}finally{setBusy(false)}}
  if(!isAuthenticated)return <InstallGate><main className="min-h-screen flex items-center justify-center bg-slate-50 px-5"><form autoComplete="off" onSubmit={signIn} className="w-full max-w-[390px] rounded-2xl border border-[#e5e5ea] bg-white p-8 shadow-sm"><div className="mb-7 flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1d1d1f] font-semibold text-white">T.</div><div><h1 className="font-semibold tracking-tight">The Terminal</h1><p className="text-xs text-slate-500">Registrar</p></div></div><label className="mb-2 block text-sm font-medium" htmlFor="registrar-session-pass">Password</label><input id="registrar-session-pass" name="registrar_session_pass" autoComplete="new-password" type="password" required value={password} onChange={event=>setPassword(event.target.value)} className="w-full rounded-xl border border-[#d2d2d7] px-4 py-3 outline-none focus:border-[#0071e3]" placeholder="Enter password"/>{sessionMessage&&<p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm leading-5 text-amber-900">{sessionMessage}</p>}{loginError&&<p role="alert" className="mt-3 text-sm text-red-600">{loginError}</p>}<button disabled={busy} className="mt-4 w-full rounded-xl bg-[#0071e3] py-3 font-medium text-white disabled:opacity-50">{busy?'Signing in…':'Continue'}</button><p className="mt-5 text-center text-xs text-slate-500">Private workspace · Session-only access</p></form></main></InstallGate>;
  return <InstallGate><HomeWorkspace /></InstallGate>
 }
