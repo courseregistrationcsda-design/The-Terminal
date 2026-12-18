@@ -1,12 +1,44 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import {
-  complianceDocumentToText,
-  CSDA_COMPLIANCE_DOCS,
-  type ComplianceDocument,
-  type ComplianceSection,
-} from '@/lib/csdaComplianceDocs';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { loadCsdaComplianceDocument } from '@/lib/csdaComplianceDocs';
+import type { ComplianceDocument, ComplianceSection } from '@/lib/csdaComplianceTypes';
+
+const COMPLIANCE_DOCUMENT_CATALOG = [
+  { id: 'privacy-notice', number: '01', title: 'Student & Applicant Privacy Notice and Data Consent Form', authority: 'Republic Act No. 10173 · Data Privacy Act of 2012' },
+  { id: 'pia-report', number: '02', title: 'Internal Privacy Impact Assessment (PIA) Report — The Terminal', authority: 'RA 10173 · IRR Rule VI (Security of Personal Data)' },
+  { id: 'breach-manual', number: '03', title: '72-Hour Personal Data Breach & Incident Response Manual', authority: 'NPC Circular No. 16-03 · Personal Data Breach Management' },
+] as const;
+
+const COMPLIANCE_DOCUMENT_FOOTER = 'Controlled working document · Verify approved version and contact details before use · Keep completed forms and incident records under CSDA access and retention controls.';
+
+function complianceDocumentToText(document: ComplianceDocument, checklistState: Record<string, boolean>): string {
+  const lines = [
+    `DOCUMENT ${document.number} — ${document.title}`,
+    document.subtitle,
+    document.authority,
+    `Version: ${document.version} | Updated: ${document.updated} | ${document.classification}`,
+    '',
+    document.summary,
+    ''
+  ];
+  for (const section of document.sections) {
+    if (section.title) lines.push(section.title);
+    if (section.kind === 'paragraph') lines.push(...section.text);
+    if (section.kind === 'bullets') lines.push(...section.items.map(item => `• ${item}`));
+    if (section.kind === 'callout') lines.push(section.text);
+    if (section.kind === 'checklist') lines.push(...section.items.map((item, index) => `${checklistState[`${document.id}:${index}`] ? '[x]' : '[ ]'} ${item}`));
+    if (section.kind === 'signoff') lines.push(...section.roles);
+    if (section.kind === 'table') {
+      lines.push(section.table.headers.join(' | '));
+      lines.push(...section.table.rows.map(row => row.join(' | ')));
+    }
+    lines.push('');
+  }
+  lines.push(COMPLIANCE_DOCUMENT_FOOTER);
+  return lines.join('\\n').trim();
+}
 
 function ComplianceSectionView({
   document,
@@ -80,40 +112,120 @@ export default function OperationsWorkspace({
     ['Finance Vault', 'Mandatory .webp registrar selfie', 'Active · Verification required'],
     ['The Banner Studio', 'In-memory JPEG CID · Zero Storage', 'Active · Compressed inline campaign artwork'],
   ];
+  const [selectedDocumentId, setSelectedDocumentId] = useState<ComplianceDocument['id'] | null>(null);
   const [selectedDocument, setSelectedDocument] = useState<ComplianceDocument | null>(null);
+  const [documentLoadError, setDocumentLoadError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
   const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
+  const [checklistHydrated, setChecklistHydrated] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const activeDocumentIdRef = useRef<ComplianceDocument['id'] | null>(null);
+  const documentRequestRef = useRef(0);
+  const copyRequestRef = useRef(0);
 
   useEffect(() => {
-    if (!selectedDocument) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelectedDocument(null);
+    try {
+      const saved = window.sessionStorage.getItem('terminal-compliance-lockdown-checklist');
+      if (saved) setChecklistState(JSON.parse(saved) as Record<string, boolean>);
+    } catch { /* Session storage is optional; the checklist remains usable in memory. */ }
+    setChecklistHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!checklistHydrated) return;
+    try { window.sessionStorage.setItem('terminal-compliance-lockdown-checklist', JSON.stringify(checklistState)); }
+    catch { /* Keep current-tab state even when storage is unavailable. */ }
+  }, [checklistHydrated, checklistState]);
+
+  useEffect(() => {
+    if (!selectedDocumentId) return;
+    const background = workspaceRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (background) {
+      background.inert = true;
+      background.setAttribute('aria-hidden', 'true');
+    }
+    const focusDialog = () => dialogRef.current?.focus();
+    const focusableElements = () => Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') || []);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDocument();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = focusableElements();
+      if (!focusable.length) { event.preventDefault(); focusDialog(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === dialogRef.current || document.activeElement === first || !dialogRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === dialogRef.current || document.activeElement === last || !dialogRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
     };
     const enablePrintMode = () => document.body.classList.add('compliance-print-mode');
     const disablePrintMode = () => document.body.classList.remove('compliance-print-mode');
-    window.addEventListener('keydown', closeOnEscape);
+    window.requestAnimationFrame(focusDialog);
+    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('beforeprint', enablePrintMode);
     window.addEventListener('afterprint', disablePrintMode);
     return () => {
-      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('beforeprint', enablePrintMode);
       window.removeEventListener('afterprint', disablePrintMode);
       disablePrintMode();
+      if (background) {
+        background.inert = false;
+        background.removeAttribute('aria-hidden');
+      }
+      window.requestAnimationFrame(() => {
+        if (lastTriggerRef.current?.isConnected) lastTriggerRef.current.focus();
+        else if (previouslyFocused?.isConnected) previouslyFocused.focus();
+      });
     };
-  }, [selectedDocument]);
+  }, [selectedDocumentId]);
 
-  function openDocument(item: ComplianceDocument) {
+  async function openDocument(id: ComplianceDocument['id'], trigger: HTMLElement) {
+    lastTriggerRef.current = trigger;
+    activeDocumentIdRef.current = id;
+    const requestId = ++documentRequestRef.current;
+    copyRequestRef.current += 1;
     setCopyStatus('');
-    setSelectedDocument(item);
+    setDocumentLoadError('');
+    setSelectedDocument(null);
+    setSelectedDocumentId(id);
+    try {
+      const loaded = await loadCsdaComplianceDocument(id);
+      if (documentRequestRef.current !== requestId || activeDocumentIdRef.current !== id) return;
+      if (!loaded) throw new Error('That compliance document could not be found.');
+      setSelectedDocument(loaded);
+    } catch {
+      if (documentRequestRef.current === requestId && activeDocumentIdRef.current === id) setDocumentLoadError('The document could not be loaded. Confirm your registrar session is active, then close and reopen it.');
+    }
+  }
+
+  function closeDocument() {
+    documentRequestRef.current += 1;
+    copyRequestRef.current += 1;
+    activeDocumentIdRef.current = null;
+    setSelectedDocumentId(null);
+    setSelectedDocument(null);
+    setCopyStatus('');
+    setDocumentLoadError('');
   }
 
   async function copyDocument() {
     if (!selectedDocument) return;
+    const documentId = selectedDocument.id;
+    const requestId = ++copyRequestRef.current;
     try {
       await navigator.clipboard.writeText(complianceDocumentToText(selectedDocument, checklistState));
-      setCopyStatus('Full document copied to clipboard.');
+      if (copyRequestRef.current === requestId && activeDocumentIdRef.current === documentId) setCopyStatus('Full document copied to clipboard.');
     } catch {
-      setCopyStatus('Copy was blocked by the browser. Use a secure connection or select and copy the document text.');
+      if (copyRequestRef.current === requestId && activeDocumentIdRef.current === documentId) setCopyStatus('Copy was blocked by the browser. Use a secure connection or select and copy the document text.');
     }
   }
 
@@ -121,7 +233,37 @@ export default function OperationsWorkspace({
     setChecklistState(current => ({ ...current, [key]: !current[key] }));
   }
 
-  return <div className="space-y-5">
+  const documentModal = selectedDocumentId ? <div className="compliance-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-6" onMouseDown={event => { if (event.target === event.currentTarget) closeDocument(); }}>
+    <section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="compliance-document-title" className="compliance-modal-card my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl focus:outline-none">
+      <header className="compliance-print-hide flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white p-4 sm:px-6">
+        <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-widest text-blue-900">CSDA Governance Ledger · Document {selectedDocument?.number || '—'}</p><h2 id="compliance-document-title" className="mt-1 text-base font-bold leading-6 text-slate-900">{selectedDocument?.shortTitle || 'Loading compliance document…'}</h2></div>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedDocument && <><button type="button" onClick={copyDocument} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Copy full text</button><button type="button" onClick={() => window.print()} className="min-h-10 rounded-lg bg-blue-800 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Print / Save PDF</button></>}
+          <button type="button" onClick={closeDocument} aria-label="Close document" className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Close <span aria-hidden="true">×</span></button>
+        </div>
+      </header>
+      {copyStatus && <p role="status" className="compliance-print-hide border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-800 sm:px-6">{copyStatus}</p>}
+      {documentLoadError ? <p role="alert" className="m-6 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{documentLoadError}</p> : selectedDocument ? <div className="compliance-doc-scroll min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
+        <article className="compliance-print-sheet mx-auto max-w-4xl text-slate-900">
+          <header className="border-b-2 border-slate-900 pb-5">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-700">CORDILLERA SCHOOL OF DIGITAL ARTS · BAGUIO CITY, PHILIPPINES</p>
+            <p className="mt-4 text-xs font-bold uppercase tracking-widest text-blue-900">DOCUMENT {selectedDocument.number} · {selectedDocument.classification}</p>
+            <h1 className="mt-2 text-2xl font-bold leading-tight text-slate-950 sm:text-3xl">{selectedDocument.title}</h1>
+            <p className="mt-3 text-sm font-semibold leading-6 text-slate-800">{selectedDocument.subtitle}</p>
+            <p className="mt-2 text-sm leading-6 text-slate-700">{selectedDocument.authority}</p>
+            <p className="mt-3 text-xs font-medium text-slate-700">{selectedDocument.version} · Updated {selectedDocument.updated}</p>
+            <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800">{selectedDocument.summary}</p>
+          </header>
+          <div className="compliance-document-body mt-6 space-y-6">
+            {selectedDocument.sections.map((section, index) => <ComplianceSectionView key={`${selectedDocument.id}-${index}`} document={selectedDocument} section={section} checklistState={checklistState} onToggleChecklistItem={toggleChecklistItem} />)}
+          </div>
+          <footer className="mt-8 border-t border-slate-300 pt-4 text-[11px] leading-5 text-slate-700">{COMPLIANCE_DOCUMENT_FOOTER}</footer>
+        </article>
+      </div> : <p role="status" className="p-8 text-sm text-slate-700">Loading the selected compliance document…</p>}
+    </section>
+  </div> : null;
+
+  return <><div ref={workspaceRef} className="space-y-5">
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="font-semibold text-slate-900">Full Data &amp; Media Backup (.zip)</h2>
       <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">Request a 15-minute verification link to download all CSV data and .webp receipts, selfies, and email attachments.</p>
@@ -138,51 +280,19 @@ export default function OperationsWorkspace({
       </div>
       <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-700">View, copy, or print/save the complete working documents. Before external use, the designated DPO must verify operational facts, contact details, vendors, retention periods and approval status.</p>
       <div className="mt-4 grid gap-3 lg:grid-cols-3">
-        {CSDA_COMPLIANCE_DOCS.map(item => <article key={item.id} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between gap-2"><span className="text-xs font-bold tracking-widest text-blue-900">DOCUMENT {item.number}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{item.classification}</span></div>
+        {COMPLIANCE_DOCUMENT_CATALOG.map(item => <article key={item.id} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4">
+          <span className="text-xs font-bold tracking-widest text-blue-900">DOCUMENT {item.number}</span>
           <h3 className="mt-3 text-sm font-bold leading-5 text-slate-900">{item.title}</h3>
-          <p className="mt-2 text-xs font-medium leading-5 text-slate-700">{item.authority}</p>
-          <p className="mt-2 flex-1 text-xs leading-5 text-slate-600">{item.summary}</p>
-          <p className="mt-3 text-[11px] text-slate-600">{item.version} · Updated {item.updated}</p>
-          <button type="button" onClick={() => openDocument(item)} className="mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Open document</button>
+          <p className="mt-2 flex-1 text-xs font-medium leading-5 text-slate-700">{item.authority}</p>
+          <p className="mt-3 text-[11px] text-slate-600">Authorized registrar access · Full copy and print view</p>
+          <button type="button" onClick={event => void openDocument(item.id, event.currentTarget)} className="mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Open document</button>
         </article>)}
       </div>
     </section>
 
     <section className="min-h-32 rounded-2xl border border-dashed border-slate-300 bg-white/70 p-5"><h2 className="font-semibold text-slate-900">CPT Operational Modules</h2><p className="mt-1 text-sm leading-6 text-slate-600">Modular workspace reserved for future CPT operational tools.</p></section>
 
-    {selectedDocument && <div className="compliance-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-6" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedDocument(null); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="compliance-document-title" className="compliance-modal-card my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <header className="compliance-print-hide flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white p-4 sm:px-6">
-          <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-widest text-blue-900">CSDA Governance Ledger · Document {selectedDocument.number}</p><h2 className="mt-1 text-base font-bold leading-6 text-slate-900">{selectedDocument.shortTitle}</h2></div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={copyDocument} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Copy full text</button>
-            <button type="button" onClick={() => window.print()} className="min-h-10 rounded-lg bg-blue-800 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Print / Save PDF</button>
-            <button type="button" onClick={() => setSelectedDocument(null)} aria-label="Close document" className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Close <span aria-hidden="true">×</span></button>
-          </div>
-        </header>
-        {copyStatus && <p role="status" className="compliance-print-hide border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-800 sm:px-6">{copyStatus}</p>}
-        <div className="compliance-doc-scroll min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
-          <article className="compliance-print-sheet mx-auto max-w-4xl text-slate-900">
-            <header className="border-b-2 border-slate-900 pb-5">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-700">CORDILLERA SCHOOL OF DIGITAL ARTS · BAGUIO CITY, PHILIPPINES</p>
-              <p className="mt-4 text-xs font-bold uppercase tracking-widest text-blue-900">DOCUMENT {selectedDocument.number} · {selectedDocument.classification}</p>
-              <h1 id="compliance-document-title" className="mt-2 text-2xl font-bold leading-tight text-slate-950 sm:text-3xl">{selectedDocument.title}</h1>
-              <p className="mt-3 text-sm font-semibold leading-6 text-slate-800">{selectedDocument.subtitle}</p>
-              <p className="mt-2 text-sm leading-6 text-slate-700">{selectedDocument.authority}</p>
-              <p className="mt-3 text-xs font-medium text-slate-700">{selectedDocument.version} · Updated {selectedDocument.updated}</p>
-              <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800">{selectedDocument.summary}</p>
-            </header>
-            <div className="compliance-document-body mt-6 space-y-6">
-              {selectedDocument.sections.map((section, index) => <ComplianceSectionView key={`${selectedDocument.id}-${index}`} document={selectedDocument} section={section} checklistState={checklistState} onToggleChecklistItem={toggleChecklistItem} />)}
-            </div>
-            <footer className="mt-8 border-t border-slate-300 pt-4 text-[11px] leading-5 text-slate-700">
-              Controlled working document · Verify approved version and contact details before use · Keep completed forms and incident records under CSDA access and retention controls.
-            </footer>
-          </article>
-        </div>
-      </section>
-    </div>}
+    {documentModal && createPortal(documentModal, document.body)}
 
     <style jsx global>{`
       @media print {
@@ -204,5 +314,5 @@ export default function OperationsWorkspace({
         body.compliance-print-mode .compliance-modal-backdrop button[role="checkbox"] { display: flex !important; width: 100% !important; margin-bottom: 4pt !important; border-color: #94a3b8 !important; color: #1e293b !important; }
       }
     `}</style>
-  </div>;
+  </div></>;
 }

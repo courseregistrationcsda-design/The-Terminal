@@ -1,29 +1,8 @@
-export type ComplianceTable = {
-  headers: string[];
-  rows: string[][];
-};
+'use server';
 
-export type ComplianceSection =
-  | { kind: 'paragraph'; title?: string; text: string[] }
-  | { kind: 'bullets'; title?: string; items: string[] }
-  | { kind: 'callout'; title: string; text: string }
-  | { kind: 'table'; title?: string; table: ComplianceTable }
-  | { kind: 'checklist'; title: string; items: string[] }
-  | { kind: 'signoff'; title: string; roles: string[] };
-
-export type ComplianceDocument = {
-  id: 'privacy-notice' | 'pia-report' | 'breach-manual';
-  number: string;
-  title: string;
-  shortTitle: string;
-  subtitle: string;
-  authority: string;
-  version: string;
-  updated: string;
-  classification: string;
-  summary: string;
-  sections: ComplianceSection[];
-};
+import { cookies } from 'next/headers';
+import { REGISTRAR_SESSION_COOKIE, verifyRegistrarSession } from '@/lib/registrarSession';
+import type { ComplianceDocument } from '@/lib/csdaComplianceTypes';
 
 /**
  * CSDA's in-app compliance pack. These are operational working documents, not
@@ -31,7 +10,7 @@ export type ComplianceDocument = {
  * Confirm bracketed owners, contact details, vendors, retention periods and
  * implementation facts before adopting or externally distributing a document.
  */
-export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
+const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
   {
     id: 'privacy-notice',
     number: '01',
@@ -65,7 +44,7 @@ export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
       } },
       { kind: 'paragraph', title: '3. Purposes and lawful bases', text: [
         'CSDA uses data only for specific, declared purposes and applies the appropriate lawful basis to each activity. Depending on the facts, a basis may include steps requested before entering a contract, performance of an enrollment or education-service agreement, compliance with a legal obligation, legitimate interests assessed against your rights, or your freely given consent for a genuinely optional activity.',
-        'Application and enrollment information is used to assess and administer the requested service, communicate decisions and coordinate schedules. Payment evidence and transaction references are used to verify and reconcile payments, respond to disputes and meet applicable accounting obligations. Contact details are used for service notices and replies. Security records and verification evidence are used to prevent misuse, detect discrepancies and investigate incidents. Optional promotional email is sent only to people with a recorded opt-in; it is separate from essential service communications.'
+        'Application and enrollment information is used to assess and administer the requested service, communicate decisions and coordinate schedules. Payment evidence and transaction references are used to verify and reconcile payments, respond to disputes and meet applicable accounting obligations. Contact details are used for service notices and replies. Security records and verification evidence are used to prevent misuse, detect discrepancies and investigate incidents. Optional promotional email is separate from essential service communications and may be sent only after CSDA has a recorded affirmative opt-in for that person. The Terminal’s audience tool tracks unsubscribe status but does not validate or store each contact’s original opt-in; staff must verify and retain consent evidence separately before importing or sending to an audience. If individual proof cannot be confirmed, exclude that address from promotional campaigns.'
       ] },
       { kind: 'callout', title: 'No bundled consent', text: 'Refusing optional marketing consent must not prevent an application, enrollment or service that does not need that consent. Where CSDA relies on consent, you may withdraw it for future processing without affecting the lawfulness of processing already carried out or another lawful basis that applies.' },
       { kind: 'paragraph', title: '4. Whether providing information is required', text: [
@@ -99,11 +78,11 @@ export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
         'Signature of parent / legal guardian (if applicable): __________   Date: ____________'
       ] },
       { kind: 'bullets', title: 'Optional promotional email consent — choose separately', items: [
-        '☐ YES. I freely agree to receive optional CSDA promotional news, offers and campaign emails at the email address I provided. I understand that this choice is optional and I may withdraw it at any time by replying STOP or contacting CSDA.',
+        '☐ YES. I freely agree to receive optional CSDA promotional news, offers and campaign emails at the email address I provided. I understand that this choice is optional and I may withdraw it at any time using the Unsubscribe link in a CSDA promotional email or by contacting courseregistration.csda@gmail.com.',
         '☐ NO. I do not agree to receive optional promotional email. This choice does not affect service or enrollment communications that are needed for my request.'
       ] },
       { kind: 'paragraph', title: 'For staff: record and honor the choice', text: [
-        'Record the consent version, date, collection method, address and affirmative choice. Do not pre-tick consent. Apply opt-outs promptly to every relevant audience and retain only the minimal suppression record needed to avoid sending further promotions.'
+        'Record the consent version, date, collection method, address and affirmative choice outside the campaign audience import; do not pre-tick consent. The audience tool does not enforce affirmative consent. Before each promotional campaign, reconcile its audience against this consent register and exclude anyone without evidence. Apply link-based and direct opt-outs promptly to every relevant audience and retain only the minimal suppression record needed to avoid sending further promotions. A reply such as STOP is not automatically synchronized to the suppression list; staff must process a received opt-out request immediately before the next send and must not represent it as automatically handled.'
       ] }
     ]
   },
@@ -156,7 +135,7 @@ export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
           ['Unauthorized account or session access exposes applicant records or selfies.', 'High / Medium', 'Enforce unique accounts, strong authentication and least privilege; revoke access promptly; test idle/logout and lockout behavior; monitor unusual access; maintain a tested incident runbook.', 'Medium only after controls are evidenced; DPO to reassess.'],
           ['Public or misconfigured intake endpoint enables bulk submission, tampering or disclosure.', 'High / Medium', 'Verify ingest-key protection, request validation, rate limits, origin behavior, secret rotation, alerting and negative/abuse tests. Never rely on a browser-visible secret.', 'Medium / unknown until production test evidence is attached.'],
           ['Payment proof, audit selfie or CSV backup link is copied, forwarded or retained too long.', 'High / Medium', 'Restrict access and exports, time-limit links, record access, redact extraneous data, set a retention schedule and test link revocation/deletion.', 'Medium / unknown pending configuration and deletion test.'],
-          ['Email account or campaign audience is compromised or includes non-consenting recipients.', 'Medium–High / Medium', 'Use protected accounts, MFA where available, verified opt-in source, suppression list, recipient limits, review before send and incident escalation.', 'Low–Medium only after operational evidence.'],
+          ['Campaign audience includes contacts without documented consent; the audience tool does not record or verify affirmative opt-in and reply-STOP is not automatically synchronized.', 'High / Medium', 'Do not send promotions until staff reconcile each address to dated affirmative-consent evidence and a current suppression list. Use the embedded unsubscribe link, process direct/reply opt-outs manually before subsequent sends, and verify campaign output before release. Confirm any campaign footer promise matches the actual handling process.', 'High until the manual consent/suppression controls are evidenced; DPO to approve before campaigns resume.'],
           ['Processor compromise, insecure transfer or unreviewed cross-border processing.', 'High / Low–Medium', 'Maintain an up-to-date processor/subprocessor register, written processing terms, security review, region and transfer assessment, breach escalation clauses and exit/deletion plan.', 'Unknown until contracts and locations are reviewed.'],
           ['Incomplete logs or unclear incident ownership delays containment and statutory notice.', 'High / Medium', 'Appoint an incident lead and alternate, test a 72-hour tabletop exercise, preserve evidence, define decision authority and maintain NPC/data-subject notice templates.', 'Medium after a successful drill and signed roster.']
         ]
@@ -171,6 +150,7 @@ export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
         'Approve a record-by-record retention schedule and test deletion from live systems, exports, email, and backups, including any legal hold exception.',
         'Test authentication, access revocation, intake controls, encryption/configuration, logging, backup link expiry and restore procedures in production-like conditions.',
         'Review each collected field and image for necessity; remove or make optional anything not required; verify the privacy notice is presented before collection.',
+        'Suspend promotional sends until every recipient can be matched to dated affirmative-consent evidence and an effective suppression list; confirm unsubscribe links and manually process any reply-based or direct opt-out before the next send.',
         'Run and document a breach tabletop exercise that measures discovery-to-escalation and notification readiness against the applicable 72-hour window.',
         'Obtain DPO, system-owner and school-management approval; record accepted residual risks, owner, due date and evidence reference.'
       ] },
@@ -262,28 +242,10 @@ export const CSDA_COMPLIANCE_DOCS: ComplianceDocument[] = [
   }
 ];
 
-export function complianceDocumentToText(document: ComplianceDocument, checklistState: Record<string, boolean> = {}): string {
-  const lines = [
-    `DOCUMENT ${document.number} — ${document.title}`,
-    document.subtitle,
-    document.authority,
-    `Version: ${document.version} | Updated: ${document.updated} | ${document.classification}`,
-    '',
-    document.summary,
-    ''
-  ];
-  for (const section of document.sections) {
-    if (section.title) lines.push(section.title);
-    if (section.kind === 'paragraph') lines.push(...section.text);
-    if (section.kind === 'bullets') lines.push(...section.items.map(item => `• ${item}`));
-    if (section.kind === 'callout') lines.push(section.text);
-    if (section.kind === 'checklist') lines.push(...section.items.map((item, index) => `${checklistState[`${document.id}:${index}`] ? '[x]' : '[ ]'} ${item}`));
-    if (section.kind === 'signoff') lines.push(...section.roles);
-    if (section.kind === 'table') {
-      lines.push(section.table.headers.join(' | '));
-      lines.push(...section.table.rows.map(row => row.join(' | ')));
-    }
-    lines.push('');
-  }
-  return lines.join('\n').trim();
+
+export async function loadCsdaComplianceDocument(id: string): Promise<ComplianceDocument | null> {
+  const cookieStore = await cookies();
+  const session = cookieStore.get(REGISTRAR_SESSION_COOKIE)?.value || '';
+  if (!verifyRegistrarSession(session)) throw new Error('Unauthorized — registrar login required.');
+  return CSDA_COMPLIANCE_DOCS.find(document => document.id === id) || null;
 }
