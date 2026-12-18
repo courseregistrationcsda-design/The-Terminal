@@ -29,6 +29,14 @@ export async function recoverStaleBannerPreparations() { const cutoff = new Date
 export async function recoverStaleBannerRecipients() { const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString(); const message = 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.'; const [stale, unstamped] = await Promise.all([supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').lt('processing_started_at', cutoff), supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: message }).eq('status', 'processing').is('processing_started_at', null)]); if (stale.error || unstamped.error) throw new Error('Unable to mark interrupted recipients uncertain.'); }
 function plainText(value: string) { return value.replace(/\r/g, '').replace(/[\t ]+\n/g, '\n').trim(); }
 const csdaFooter = 'Cordillera School of Digital Arts · Baguio City, Philippines · Reply "STOP" anytime to opt out.';
+function parseImageDataUri(value: unknown): { mimeType: string; buffer: Buffer } | null {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/]*={0,2})$/i);
+  if (!match) return null;
+  const buffer = Buffer.from(match[2], 'base64');
+  if (!buffer.length || buffer.length > 250 * 1024 || buffer.toString('base64').replace(/=+$/, '') !== match[2].replace(/=+$/, '')) return null;
+  return { mimeType: match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase(), buffer };
+}
 
 function createMailer() {
   const user = process.env.SMTP_USER || process.env.GMAIL_USER;
@@ -79,7 +87,15 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
     if (queuedBeforeError) throw new Error('Unable to check queued campaign recipients.');
     queuedCount = queuedBefore || 0;
     let transport: nodemailer.Transporter | null = null;
-    const campaignArtworkUrl = typeof campaign.image_url === 'string' && campaign.image_url.startsWith('https://') && /\.webp(?:$|\?)/i.test(campaign.image_url) ? campaign.image_url : '';
+    const campaignArtworkData = parseImageDataUri(campaign.image_url);
+    const campaignArtworkUrl = typeof campaign.image_url === 'string' && (campaign.image_url.startsWith('https://') || Boolean(campaignArtworkData)) ? campaign.image_url : '';
+    const campaignArtworkBuffer = campaignArtworkData?.buffer || null;
+    const baseImageCid = campaignArtworkBuffer ? 'cid:csda-ad-banner' : campaignArtworkUrl;
+    const imageGridForAttachments = Array.isArray(campaign.image_grid) ? campaign.image_grid as Array<{row:number;col:number;src:string}> : [];
+    const campaignImageAttachments = [
+      ...(campaignArtworkData ? [{ filename: 'csda-ad-banner.jpg', content: campaignArtworkData.buffer, contentType: campaignArtworkData.mimeType, cid: 'csda-ad-banner', contentDisposition: 'inline' as const }] : []),
+      ...imageGridForAttachments.flatMap((tile) => { const parsed=parseImageDataUri(tile.src); return parsed ? [{ filename: `csda-ad-tile-${tile.row}-${tile.col}.jpg`, content: parsed.buffer, contentType: 'image/jpeg', cid: `csda-ad-tile-${tile.row}-${tile.col}`, contentDisposition: 'inline' as const }] : []; }),
+    ];
     let hasMoreQueued = queuedCount > 0;
     while (hasMoreQueued && remainingToday > 0 && Date.now() < runnerDeadline) {
       const queuedAtBatchStart = queuedCount;
@@ -108,9 +124,9 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         const imageUrl = campaignArtworkUrl;
         const imageMode = String(campaign.image_link_mode || 'none');
         const wholeImageUrl = String(campaign.whole_image_url || destination);
-        const imageGrid = Array.isArray(campaign.image_grid) ? (campaign.image_grid as Array<{row:number;col:number;width:number;src:string;linkUrl:string;alt?:string}>).filter((tile)=>Number.isInteger(tile.row)&&tile.row>=0&&Number.isInteger(tile.col)&&tile.col>=0&&Number.isInteger(tile.width)&&tile.width>=1&&tile.width<=600&&typeof tile.src==='string'&&/^https:\/\//i.test(tile.src)&&typeof tile.linkUrl==='string'&&(!tile.linkUrl||/^https?:\/\//i.test(tile.linkUrl))).map((tile)=>({...tile,alt:String(tile.alt||'Promotional artwork').slice(0,200)})) : [];
-        const hotspotTable = imageGrid.length ? `<table cellpadding="0" cellspacing="0" border="0" width="600" style="border-collapse:collapse;width:100%;max-width:600px"><tbody>${Array.from(new Set(imageGrid.map((tile)=>tile.row))).sort((a,b)=>a-b).map((row)=>`<tr>${imageGrid.filter((tile)=>tile.row===row).sort((a,b)=>a.col-b.col).map((tile)=>{const safeWidth=Math.max(1,Math.min(600,Math.floor(Number(tile.width))));return `<td width="${safeWidth}" style="padding:0;width:${safeWidth}px;line-height:0;font-size:0;border:0">${tile.linkUrl?`<a href="${escapeHtml(tile.linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tile.alt||'Artwork hotspot')}">`:''}<img src="${escapeHtml(tile.src)}" alt="${escapeHtml(tile.alt||headline||'Promotional artwork')}" width="${safeWidth}" style="display:block;width:${safeWidth}px;max-width:100%;height:auto;border:0;line-height:0;font-size:0"/>${tile.linkUrl?'</a>':''}</td>`}).join('')}</tr>`).join('')}</tbody></table>` : '';
-        const imageSrc = imageUrl;
+        const imageGrid = Array.isArray(campaign.image_grid) ? (campaign.image_grid as Array<{row:number;col:number;width:number;src:string;linkUrl:string;alt?:string}>).filter((tile)=>Number.isInteger(tile.row)&&tile.row>=0&&Number.isInteger(tile.col)&&tile.col>=0&&Number.isInteger(tile.width)&&tile.width>=1&&tile.width<=600&&typeof tile.src==='string'&&(tile.src.startsWith('https://')||Boolean(parseImageDataUri(tile.src)))&&typeof tile.linkUrl==='string'&&(!tile.linkUrl||/^https?:\/\//i.test(tile.linkUrl))).map((tile)=>({...tile,alt:String(tile.alt||'Promotional artwork').slice(0,200)})) : [];
+        const hotspotTable = imageGrid.length ? `<table cellpadding="0" cellspacing="0" border="0" width="600" style="border-collapse:collapse;width:100%;max-width:600px"><tbody>${Array.from(new Set(imageGrid.map((tile)=>tile.row))).sort((a,b)=>a-b).map((row)=>`<tr>${imageGrid.filter((tile)=>tile.row===row).sort((a,b)=>a.col-b.col).map((tile)=>{const safeWidth=Math.max(1,Math.min(600,Math.floor(Number(tile.width))));const tileCid=tile.src.startsWith('data:image/')?`cid:csda-ad-tile-${tile.row}-${tile.col}`:tile.src;return `<td width="${safeWidth}" style="padding:0;width:${safeWidth}px;line-height:0;font-size:0;border:0">${tile.linkUrl?`<a href="${escapeHtml(tile.linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tile.alt||'Artwork hotspot')}">`:''}<img src="${escapeHtml(tileCid)}" alt="${escapeHtml(tile.alt||headline||'Promotional artwork')}" width="${safeWidth}" style="display:block;width:${safeWidth}px;max-width:100%;height:auto;border:0;line-height:0;font-size:0"/>${tile.linkUrl?'</a>':''}</td>`}).join('')}</tr>`).join('')}</tbody></table>` : '';
+        const imageSrc = baseImageCid;
         const posterImage = imageUrl ? `<img src="${escapeHtml(imageSrc)}" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0;outline:none;text-decoration:none;" alt="${escapeHtml(headline||'CSDA campaign poster')}"/>` : '';
         const image = imageUrl ? imageMode==='hotspots'&&hotspotTable ? hotspotTable : imageMode==='whole'&&/^https?:\/\//i.test(wholeImageUrl) ? `<a href="${escapeHtml(wholeImageUrl)}" target="_blank" rel="noopener noreferrer">${posterImage}</a>` : posterImage : '';
         const body = String(campaign.body_text || '').replace(/\{name\}/gi, name);
@@ -133,7 +149,7 @@ export async function processActiveBannerCampaigns(targetCampaignId?: string, or
         if (sendStateError) { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); throw new Error('Unable to verify campaign status before sending.'); }
         if (!sendState || sendState.status !== 'sending') { await supabase.from('banner_campaign_recipients').update({ status: 'queued', processing_started_at: null }).eq('id', recipient.id).eq('status', 'processing'); break; }
         try {
-          await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text, html, headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+          await transport.sendMail({ from: `"${safeSenderName}" <${String(campaign.sender_email || 'courseregistration.csda@gmail.com')}>`, to: recipient.email, subject: String(campaign.subject), text, html, ...(campaignImageAttachments.length ? { attachments: campaignImageAttachments } : {}), headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
         } catch (sendError) {
           await supabase.from('banner_campaign_recipients').update({ status: 'uncertain', error_message: 'Send interrupted before provider confirmation — check Gmail Sent folder before retrying.' }).eq('id', recipient.id).eq('status', 'processing');
           continue;
