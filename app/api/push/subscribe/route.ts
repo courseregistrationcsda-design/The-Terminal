@@ -37,32 +37,23 @@ export async function POST(request: NextRequest) {
   if (endpoint.length > 4096 || !p256dh || p256dh.length > 512 || !auth || auth.length > 512 || !isTrustedPushEndpoint(endpoint)) {
     return NextResponse.json({ error: 'Invalid push subscription endpoint or keys.' }, { status: 400 });
   }
-  const subscription = {
-    endpoint, p256dh, auth,
-    actor_id: session.staffId || null,
-    actor_name: session.fullName,
-    actor_email: session.email,
-    actor_role: session.role,
-    actor_session_version: session.sessionVersion || null,
-    updated_at: new Date().toISOString(),
-  };
-  if (transferOwnership) {
-    const { error } = await supabase.from('terminal_push_subscriptions').upsert(subscription, { onConflict: 'endpoint' });
-    if (error) return NextResponse.json({ error: 'Unable to link this device to your account.' }, { status: 500 });
-  } else {
-    const { error: insertError } = await supabase.from('terminal_push_subscriptions').upsert(subscription, { onConflict: 'endpoint', ignoreDuplicates: true });
-    if (insertError) return NextResponse.json({ error: 'Unable to save push subscription.' }, { status: 500 });
-    const { data: existing, error: lookupError } = await supabase.from('terminal_push_subscriptions')
-      .select('actor_email').eq('endpoint', endpoint).maybeSingle();
-    if (lookupError) return NextResponse.json({ error: 'Unable to verify existing subscription.' }, { status: 500 });
-    if (existing && existing.actor_email !== session.email) {
-      return NextResponse.json({ error: 'This browser subscription belongs to another staff account.', transferOwnershipRequired: true }, { status: 409 });
-    }
-    const { data: updated, error: updateError } = await supabase.from('terminal_push_subscriptions').update(subscription)
-      .eq('endpoint', endpoint).eq('actor_email', session.email).select('id').maybeSingle();
-    if (updateError) return NextResponse.json({ error: 'Unable to refresh push subscription.' }, { status: 500 });
-    if (!updated) return NextResponse.json({ error: 'This browser subscription changed accounts. Please retry.', transferOwnershipRequired: true }, { status: 409 });
+  const { data: saved, error: saveError } = await supabase.rpc('save_terminal_push_subscription', {
+    p_endpoint: endpoint,
+    p_p256dh: p256dh,
+    p_auth: auth,
+    p_actor_id: session.staffId || null,
+    p_actor_name: session.fullName,
+    p_actor_email: session.email,
+    p_actor_role: session.role,
+    p_actor_session_version: session.sessionVersion || null,
+    p_transfer_ownership: transferOwnership,
+  });
+  if (saveError) {
+    if (saveError.message.includes('STAFF_SESSION_REVOKED')) return NextResponse.json({ error: 'Session revoked.' }, { status: 401 });
+    console.error('[push] subscription save failed:', saveError.message);
+    return NextResponse.json({ error: 'Unable to save push subscription.' }, { status: 500 });
   }
+  if (saved !== true) return NextResponse.json({ error: 'This browser subscription belongs to another staff account.', transferOwnershipRequired: true }, { status: 409 });
   return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -73,8 +64,18 @@ export async function DELETE(request: NextRequest) {
   if (!supabase) return NextResponse.json({ error: 'Push storage is not configured.' }, { status: 503 });
   let endpoint = '';
   try { endpoint = String((await request.json()).endpoint || ''); } catch { return NextResponse.json({ error: 'Invalid request.' }, { status: 400 }); }
-  if (!endpoint.startsWith('https://') || endpoint.length > 4096) return NextResponse.json({ error: 'Invalid endpoint.' }, { status: 400 });
-  const { error } = await supabase.from('terminal_push_subscriptions').delete().eq('endpoint', endpoint).eq('actor_email', session.email);
-  if (error) return NextResponse.json({ error: 'Unable to remove push subscription.' }, { status: 500 });
+  if (endpoint.length > 4096 || !isTrustedPushEndpoint(endpoint)) return NextResponse.json({ error: 'Invalid endpoint.' }, { status: 400 });
+  const { error } = await supabase.rpc('delete_terminal_push_subscription', {
+    p_endpoint: endpoint,
+    p_actor_id: session.staffId || null,
+    p_actor_email: session.email,
+    p_actor_role: session.role,
+    p_actor_session_version: session.sessionVersion || null,
+  });
+  if (error) {
+    if (error.message.includes('STAFF_SESSION_REVOKED')) return NextResponse.json({ error: 'Session revoked.' }, { status: 401 });
+    console.error('[push] subscription removal failed:', error.message);
+    return NextResponse.json({ error: 'Unable to remove push subscription.' }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

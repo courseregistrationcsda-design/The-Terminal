@@ -21,16 +21,24 @@ self.addEventListener('push', (event) => {
   let payload = {};
   try { payload = event.data ? event.data.json() : {}; } catch { payload = {}; }
   const title = typeof payload.title === 'string' ? payload.title : 'The Terminal';
-  const options = {
-    body: typeof payload.body === 'string' ? payload.body : 'There is a new update.',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: 'csda-terminal-intake',
-    renotify: true,
-    requireInteraction: true,
-    data: { url: typeof payload.url === 'string' ? payload.url : '/' },
-  };
-  event.waitUntil(self.registration.showNotification(title, options));
+  const tag = 'csda-terminal-intake';
+  event.waitUntil((async () => {
+    const existing = await self.registration.getNotifications({ tag });
+    const previousCount = Number(existing[0]?.data?.count) || 0;
+    const count = previousCount + 1;
+    const body = count === 1
+      ? (typeof payload.body === 'string' ? payload.body : 'There is a new update.')
+      : `${count} new submissions have arrived in The Terminal.`;
+    await self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag,
+      renotify: true,
+      requireInteraction: true,
+      data: { url: typeof payload.url === 'string' ? payload.url : '/', count },
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {

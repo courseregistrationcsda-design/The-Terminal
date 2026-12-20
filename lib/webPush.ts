@@ -38,27 +38,57 @@ export async function sendSubmissionPushAlert() {
   try {
     configureWebPush();
     const supabase = adminClient();
-    const { data: subscriptions, error } = await supabase.from('terminal_push_subscriptions')
-      .select('id,endpoint,p256dh,auth,actor_id,actor_role,actor_session_version');
-    if (error) throw error;
-    const rows = subscriptions || [];
-    const staffIds = [...new Set(rows.filter(row => row.actor_role !== 'Owner' && row.actor_id).map(row => String(row.actor_id)))];
-    const { data: staffRows, error: staffError } = staffIds.length
-      ? await supabase.from('terminal_staff').select('id,is_active,session_version').in('id', staffIds)
-      : { data: [], error: null };
-    if (staffError) throw staffError;
-    const activeStaff = new Map((staffRows || []).map(row => [String(row.id), row]));
+    const rows: Array<{ id: string; endpoint: string; p256dh: string; auth: string; actor_id: string | null; actor_email: string; actor_role: string; actor_session_version: number | null }> = [];
+    const pageSize = 500;
+    let afterId = '';
+    while (true) {
+      let query = supabase.from('terminal_push_subscriptions').select('id,endpoint,p256dh,auth,actor_id,actor_email,actor_role,actor_session_version').order('id', { ascending: true }).limit(pageSize);
+      if (afterId) query = query.gt('id', afterId);
+      const { data: subscriptions, error } = await query;
+      if (error) throw error;
+      if (!subscriptions?.length) break;
+      rows.push(...subscriptions);
+      afterId = String(subscriptions[subscriptions.length - 1].id);
+      if (subscriptions.length < pageSize) break;
+    }
+    const removeUnchangedRow = async (row: (typeof rows)[number]) => {
+      let query = supabase.from('terminal_push_subscriptions').delete().eq('id', row.id)
+        .eq('p256dh', row.p256dh).eq('auth', row.auth).eq('actor_email', row.actor_email);
+      query = row.actor_session_version === null
+        ? query.is('actor_session_version', null)
+        : query.eq('actor_session_version', row.actor_session_version);
+      const { error: deleteError } = await query;
+      if (deleteError) console.error('[web-push] unable to prune stale subscription:', deleteError.message);
+    };
     await Promise.all(rows.map(async (row) => {
-      const staff = row.actor_role === 'Owner' ? null : activeStaff.get(String(row.actor_id || ''));
-      if (row.actor_role !== 'Owner' && (!staff || staff.is_active !== true || Number(staff.session_version) !== Number(row.actor_session_version))) {
-        const { error: deleteError } = await supabase.from('terminal_push_subscriptions').delete()
-          .eq('id', row.id).eq('p256dh', row.p256dh).eq('auth', row.auth);
-        if (deleteError) console.error('[web-push] unable to prune revoked subscription:', deleteError.message);
-        return;
-      }
       if (!isTrustedPushEndpoint(row.endpoint)) {
         console.error('[web-push] refusing an untrusted push endpoint.');
         return;
+      }
+      let currentQuery = supabase.from('terminal_push_subscriptions').select('id').eq('id', row.id)
+        .eq('endpoint', row.endpoint).eq('p256dh', row.p256dh).eq('auth', row.auth)
+        .eq('actor_email', row.actor_email).eq('actor_role', row.actor_role);
+      currentQuery = row.actor_session_version === null
+        ? currentQuery.is('actor_session_version', null)
+        : currentQuery.eq('actor_session_version', row.actor_session_version);
+      const { data: currentSubscription, error: subscriptionError } = await currentQuery.maybeSingle();
+      if (subscriptionError) {
+        console.error('[web-push] unable to recheck subscription immediately before send:', subscriptionError.message);
+        return;
+      }
+      if (!currentSubscription) return;
+      if (row.actor_role !== 'Owner') {
+        const { data: staff, error: staffError } = row.actor_id
+          ? await supabase.from('terminal_staff').select('is_active,session_version').eq('id', row.actor_id).maybeSingle()
+          : { data: null, error: null };
+        if (staffError) {
+          console.error('[web-push] unable to verify staff subscription immediately before send:', staffError.message);
+          return;
+        }
+        if (!staff || staff.is_active !== true || Number(staff.session_version) !== Number(row.actor_session_version)) {
+          await removeUnchangedRow(row);
+          return;
+        }
       }
       try {
         await webpush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, JSON.stringify({
@@ -69,9 +99,7 @@ export async function sendSubmissionPushAlert() {
       } catch (deliveryError: unknown) {
         const statusCode = typeof deliveryError === 'object' && deliveryError !== null && 'statusCode' in deliveryError ? Number(deliveryError.statusCode) : 0;
         if (statusCode === 404 || statusCode === 410) {
-          const { error: deleteError } = await supabase.from('terminal_push_subscriptions').delete()
-            .eq('id', row.id).eq('p256dh', row.p256dh).eq('auth', row.auth);
-          if (deleteError) console.error('[web-push] unable to prune expired subscription:', deleteError.message);
+          await removeUnchangedRow(row);
         } else {
           console.error('[web-push] delivery failed:', deliveryError);
         }
