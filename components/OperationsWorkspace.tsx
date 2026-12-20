@@ -97,14 +97,33 @@ function ComplianceSectionView({
   </section>;
 }
 
+type StaffRosterRow = { id:string; full_name:string; email:string; role:string; is_active:boolean; otp_expires_at:string|null };
+
+function AuthorizedPersonnelManager(){
+  const [rows,setRows]=useState<StaffRosterRow[]>([]);const [fullName,setFullName]=useState('');const [email,setEmail]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
+  async function refresh(){setBusy(true);try{const response=await fetch('/api/staff',{cache:'no-store'});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to load the roster.');setRows(Array.isArray(result.staff)?result.staff:[]);setError('')}catch(caught){setError(caught instanceof Error?caught.message:'Unable to load the roster.')}finally{setBusy(false)}}
+  useEffect(()=>{void refresh()},[]);
+  async function add(event:React.FormEvent<HTMLFormElement>){event.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');try{const response=await fetch('/api/staff',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fullName,email})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to add staff.');setFullName('');setEmail('');setNotice(result.emailSent?`Weekly access code sent to ${result.staff.email}.`:'Staff added, but the code email could not be sent. You can retry below.');await refresh()}catch(caught){setError(caught instanceof Error?caught.message:'Unable to add staff.')}finally{setBusy(false)}}
+  async function patch(row:StaffRosterRow,action:'rotate-otp'|'toggle-active'){if(busy)return;setBusy(true);setError('');setNotice('');try{const response=await fetch('/api/staff',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id:row.id,action,...(action==='toggle-active'?{is_active:!row.is_active}:{})})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to update staff.');setNotice(action==='rotate-otp'?(result.emailSent?`New weekly code sent to ${row.email}.`:'Code was rotated but the email could not be sent.'):`${row.full_name} is now ${result.staff.is_active?'active':'suspended'}.`);await refresh()}catch(caught){setError(caught instanceof Error?caught.message:'Unable to update staff.')}finally{setBusy(false)}}
+  async function remove(row:StaffRosterRow){if(busy||!window.confirm(`Remove ${row.full_name} from the authorized staff roster?`))return;setBusy(true);setError('');setNotice('');try{const response=await fetch('/api/staff',{method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({id:row.id})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to remove staff.');setNotice(`${row.full_name} was removed.`);await refresh()}catch(caught){setError(caught instanceof Error?caught.message:'Unable to remove staff.')}finally{setBusy(false)}}
+  const registrars=rows.filter(row=>row.role!=='Owner');
+  return <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4"><header><h3 className="text-sm font-semibold text-slate-900">Authorized Personnel · Weekly OTPs</h3><p className="mt-1 text-xs leading-5 text-slate-500">Onboard registrars, send their initial code, rotate weekly codes, or suspend access.</p></header>
+    <form onSubmit={add} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className="min-w-0 text-xs font-medium text-slate-700">Full Name<input required maxLength={160} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100" placeholder="Full name"/></label><label className="min-w-0 text-xs font-medium text-slate-700">Staff Email<input required type="email" maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100" placeholder="staff@example.com"/></label><button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50">{busy?'Working…':'Add & Send Weekly Code'}</button></form>
+    {error&&<p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}{notice&&<p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{notice}</p>}
+    <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">{rows.map(row=><article key={row.id} className="grid min-w-0 gap-2 py-3 md:grid-cols-[minmax(140px,1fr)_minmax(150px,1fr)_auto] md:items-center"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="max-w-full truncate text-sm text-slate-900">{row.full_name}</strong><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.role==='Owner'?'bg-violet-100 text-violet-800':'bg-slate-100 text-slate-700'}`}>{row.role==='Owner'?'Owner · Master Code':row.role}</span></div><p className="mt-1 break-all text-xs text-slate-500">{row.email}</p></div><div className="flex flex-wrap items-center gap-2 text-xs"><span className={`rounded-full px-2 py-1 font-semibold ${row.is_active?'bg-emerald-50 text-emerald-800':'bg-amber-50 text-amber-800'}`}>{row.is_active?'Active':'Suspended'}</span><span className="text-slate-500">{row.role==='Owner'?'Master Code':row.otp_expires_at?`Code expires ${new Date(row.otp_expires_at).toLocaleString()}`:'No Code Yet'}</span></div>{row.role!=='Owner'&&<div className="flex flex-wrap gap-1.5 md:justify-end"><button type="button" disabled={busy||!row.is_active} onClick={()=>void patch(row,'rotate-otp')} className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">Send New Weekly Code</button><button type="button" disabled={busy} onClick={()=>void patch(row,'toggle-active')} className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">{row.is_active?'Suspend':'Restore'}</button><button type="button" disabled={busy} onClick={()=>void remove(row)} className="min-h-11 rounded-lg border border-rose-200 px-2.5 text-xs font-medium text-rose-700 disabled:opacity-40">Remove</button></div>}</article>)}{busy&&rows.length===0&&<p className="py-3 text-xs text-slate-500">Loading authorized personnel…</p>}{registrars.length===0&&!busy&&<p className="py-3 text-sm text-slate-500">No registrars onboarded yet. Add a staff member above to send their first 7-day access code.</p>}</div>
+  </section>;
+}
+
 export default function OperationsWorkspace({
   isRequestingBackup,
   backupStatus,
   onRequestBackup,
+  isOwner,
 }: {
   isRequestingBackup: boolean;
   backupStatus: string;
   onRequestBackup: () => void;
+  isOwner: boolean;
 }) {
   const entryPoints = [
     ['Student Intake', '/api/catch'],
@@ -284,6 +303,7 @@ export default function OperationsWorkspace({
 
     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-slate-900">Backup &amp; Security Architecture</h2>
+      {isOwner && <AuthorizedPersonnelManager/>}
       <div className="mt-3 flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
         <div className="min-w-0"><h3 className="text-xs font-semibold text-slate-800">Full Data &amp; Media Backup (.zip)</h3><p className="mt-1 text-[10px] leading-4 text-slate-600">Send 15-min verified archive to registered admin email</p></div>
         <button type="button" disabled={isRequestingBackup} onClick={onRequestBackup} className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50 print:hidden">{isRequestingBackup ? 'Sending…' : 'Send Link'}</button>

@@ -1,0 +1,71 @@
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+
+export const STAFF_SESSION_COOKIE = 'terminal_session';
+export const STAFF_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type StaffIdentity = {
+  staffId?: string;
+  fullName: string;
+  email: string;
+  role: string;
+};
+
+type StaffSessionPayload = StaffIdentity & { last_activity: number };
+const STAFF_SESSION_IDLE_MS = 15 * 60 * 1000;
+
+function signingKey() {
+  return process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
+}
+
+export function hasStaffSessionSigningKey() {
+  return Boolean(signingKey());
+}
+
+function base64url(value: string) {
+  return Buffer.from(value).toString('base64url');
+}
+
+export function hashWeeklyStaffCode(staffId: string, code: string) {
+  return createHash('sha256').update(`${staffId}:${code}`).digest('hex');
+}
+
+export function verifyWeeklyStaffCode(staffId: string, code: string, expectedHash: string) {
+  const actual = Buffer.from(hashWeeklyStaffCode(staffId, code), 'hex');
+  const expected = Buffer.from(expectedHash, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export function generateWeeklyStaffCode() {
+  return String(randomInt(100_000, 1_000_000));
+}
+
+export function verifyOwnerCode(code: string, expectedCode: string) {
+  const actual = createHash('sha256').update(code).digest();
+  const expected = createHash('sha256').update(expectedCode).digest();
+  return timingSafeEqual(actual, expected);
+}
+
+export function verifyStaffSession(token: string, now = Date.now()): StaffSessionPayload | null {
+  const key = signingKey();
+  const [encodedPayload, suppliedSignature, extra] = token.split('.');
+  if (!key || !encodedPayload || !suppliedSignature || extra !== undefined) return null;
+  const expectedSignature = createHmac('sha256', key).update(encodedPayload).digest();
+  let actualSignature: Buffer;
+  try { actualSignature = Buffer.from(suppliedSignature, 'base64url'); } catch { return null; }
+  if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as StaffSessionPayload;
+    if (typeof payload.fullName !== 'string' || typeof payload.email !== 'string' || typeof payload.role !== 'string') return null;
+    if (!Number.isSafeInteger(payload.last_activity) || payload.last_activity > now + 30_000 || now - payload.last_activity > STAFF_SESSION_IDLE_MS) return null;
+    if (payload.staffId !== undefined && typeof payload.staffId !== 'string') return null;
+    return payload;
+  } catch { return null; }
+}
+
+export function createStaffSession(identity: StaffIdentity, now = Date.now()) {
+  const key = signingKey();
+  if (!key) throw new Error('A session signing secret is required.');
+  const encodedPayload = base64url(JSON.stringify({ ...identity, last_activity: now } satisfies StaffSessionPayload));
+  const signature = createHmac('sha256', key).update(encodedPayload).digest('base64url');
+  return `${encodedPayload}.${signature}`;
+}
