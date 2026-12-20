@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const REGISTRAR_SESSION_COOKIE = 'terminal_session';
-export const REGISTRAR_SESSION_IDLE_MS = 15 * 60 * 1000;
-export const SESSION_TIMEOUT_MESSAGE = 'Session locked after 15 minutes of inactivity. Enter your password to continue.';
+export const REGISTRAR_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+export const SESSION_TIMEOUT_MESSAGE = 'Session expired after 12 hours. Sign in again to continue.';
 type SessionPayload = { last_activity: number };
 
 function signingKey() { return process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || ''; }
@@ -22,7 +22,7 @@ export function verifyRegistrarSession(token: string, now = Date.now()): Session
   if (expectedSignature.length !== actualSignature.length || !timingSafeEqual(expectedSignature, actualSignature)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SessionPayload;
-    if (!Number.isSafeInteger(parsed.last_activity) || parsed.last_activity > now + 30_000 || now - parsed.last_activity > REGISTRAR_SESSION_IDLE_MS) return null;
+    if (!Number.isSafeInteger(parsed.last_activity) || parsed.last_activity > now + 30_000 || now - parsed.last_activity > REGISTRAR_SESSION_MAX_AGE_MS) return null;
     return parsed;
   } catch { return null; }
 }

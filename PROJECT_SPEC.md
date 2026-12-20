@@ -64,7 +64,7 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
-| 2.8.22 | Pending | 12-hour workday session, one-tap privacy curtain, persistent Web Push intake alerts. | Local build verified; apply push-subscription migration and configure VAPID environment variables before deployment. |
+| 2.8.22 | Pending | 12-hour workday session, one-tap privacy curtain, persistent Web Push intake alerts. | Local build verified; apply the push-subscription migrations and configure VAPID environment variables before deployment. |
 | 2.8.21 | Pending | Server-verified staff audit trail for submission status changes, Registrar Notes, and sent replies. | Local implementation pending build verification; migration must be applied before production deployment. |
 | 2.8.20 | Pending | Immediate Registrar session revocation through a live `session_version` check on `/api/session`; suspension, weekly code rotation, and deletion revoke existing sessions. | Local implementation and build verification in progress; migration must be applied to Supabase before production deployment. |
 | 2.8.19 | `d72ebe43337c9b5a89be2140eeeaa00fe064daf9` | Live baseline: Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, session-cookie persistence, and direct session-gated workspace access. | PR #61 merged to `main`; Vercel, Sourcery, and Vercel Preview Comments checks passed. |
@@ -80,9 +80,9 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 
 ### 2.8.22 Schema & API additions
 
-- Added `public.terminal_push_subscriptions` through `supabase/migrations/20261224_push_subscriptions.sql`. RLS is enabled, all access is revoked from `PUBLIC`, `anon`, and `authenticated`, and CRUD is granted only to `service_role`.
-- Added `/api/push/subscribe`: public GET returns only the VAPID public key; POST/DELETE require a verified active staff session and persist or remove endpoint/key material using the service role. Configure `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` outside source control.
-- New-submission notifications are scheduled with Next.js `after()` after successful intake insertion, keeping Web Push dispatch outside the webhook response path. Dispatch failures are caught; 404/410 endpoints are pruned. `public/sw.js` shows persistent, interactive notifications and focuses or opens `/` when clicked.
+- Added `public.terminal_push_subscriptions` through `supabase/migrations/20261224_push_subscriptions.sql`. RLS is enabled, all access is revoked from `PUBLIC`, `anon`, and `authenticated`, and CRUD is granted only to `service_role`. Follow-up migration `supabase/migrations/20261225_push_subscription_hardening.sql` adds the session-version binding and an explicit service-role RLS policy.
+- Added `/api/push/subscribe`: public GET returns only the VAPID public key; POST/DELETE require a verified active staff session and persist or remove endpoint/key material using the service role. Push endpoints are restricted to HTTPS browser push providers; subscription ownership can be explicitly transferred on a shared desk after confirmation. Configure `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` outside source control.
+- New-submission notifications are scheduled with Next.js `after()` after successful intake insertion, keeping Web Push dispatch outside the webhook response path. Dispatch failures are caught; 404/410 endpoints are pruned only when the stored keys still match the failed attempt. Registrar subscription deliveries recheck live `is_active` and `session_version` before sending, removing revoked subscriptions. `public/sw.js` shows persistent, interactive notifications and focuses or opens `/` when clicked.
 - The 12-hour signed session maximum and live Registrar `is_active`/`session_version` verification are retained. The 15-minute idle behavior now obscures the workspace rather than ending the session; the separate 15-minute Vault proof lifetime is unchanged.
 
 ### 2.8.21 Schema & API additions
