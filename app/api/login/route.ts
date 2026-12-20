@@ -19,6 +19,20 @@ const OWNER = { fullName: 'Niño Jose Seriosa', email: 'courseregistration.csda@
 const STAFF_CODE_NOTICE = 'If your email is on the authorized staff roster, your 7-day access code has been sent.';
 type AttemptState = { failures: number; lockedUntil: number; expiresAt: number };
 const attemptsByClient = new Map<string, AttemptState>();
+const staffCodeQueues = new Map<string, Promise<void>>();
+
+async function serializeStaffCodeRequest<T>(email: string, task: () => Promise<T>): Promise<T> {
+  const previous = staffCodeQueues.get(email) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  staffCodeQueues.set(email, current);
+  await previous.catch(() => {});
+  try { return await task(); }
+  finally {
+    release();
+    if (staffCodeQueues.get(email) === current) staffCodeQueues.delete(email);
+  }
+}
 
 function clientKey(request: NextRequest) {
   return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown-client';
@@ -100,15 +114,17 @@ async function requestStaffCode(emailValue: unknown) {
   try {
     const supabase = getAdminSupabase();
     if (supabase && email) {
-      const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
-      if (error) throw error;
-      if (staff) {
+      await serializeStaffCodeRequest(email, async () => {
+        const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
+        if (error) throw error;
+        if (!staff) return;
         const code = generateWeeklyStaffCode();
+        const otpHash = hashWeeklyStaffCode(String(staff.id), code);
         const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
-        const { error: updateError } = await supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(String(staff.id), code), otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
-        if (updateError) throw updateError;
+        const { data: updated, error: updateError } = await supabase.from('terminal_staff').update({ weekly_otp_hash: otpHash, otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner').select('id,weekly_otp_hash,otp_expires_at').single();
+        if (updateError || !updated || updated.weekly_otp_hash !== otpHash || updated.otp_expires_at !== expiresAt.toISOString()) throw updateError || new Error('Weekly code update did not return the issued code.');
         await sendStaffCode(String(staff.email), String(staff.full_name), code, expiresAt);
-      }
+      });
     }
   } catch (error) {
     console.error('[login] weekly staff code request failed:', error);
@@ -152,8 +168,9 @@ export async function POST(req: NextRequest) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
-  const { error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('is_active', true);
+  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('is_active', true).select('id').maybeSingle();
   if (updateError) return NextResponse.json({ error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
+  if (!activeStaff) return NextResponse.json({ error: 'Staff access is no longer active.' }, { status: 403 });
   attemptsByClient.delete(key);
   const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: String(staff.role) };
   const response = NextResponse.json({ ok: true, ...identity });

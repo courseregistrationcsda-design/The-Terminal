@@ -25,8 +25,14 @@ function base64url(value: string) {
   return Buffer.from(value).toString('base64url');
 }
 
+function weeklyOtpHashKey() {
+  const key = process.env.TERMINAL_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) throw new Error('A stable OTP hashing secret is required.');
+  return key;
+}
+
 export function hashWeeklyStaffCode(staffId: string, code: string) {
-  return createHash('sha256').update(`${staffId}:${code}`).digest('hex');
+  return createHmac('sha256', weeklyOtpHashKey()).update(`${staffId}:${code}`).digest('hex');
 }
 
 export function verifyWeeklyStaffCode(staffId: string, code: string, expectedHash: string) {
@@ -48,7 +54,7 @@ export function verifyOwnerCode(code: string, expectedCode: string) {
 export function verifyStaffSession(token: string, now = Date.now()): StaffSessionPayload | null {
   const key = signingKey();
   const [encodedPayload, suppliedSignature, extra] = token.split('.');
-  if (!key || !encodedPayload || !suppliedSignature || extra !== undefined) return null;
+    if (!key || !encodedPayload || !suppliedSignature || extra !== undefined) return null;
   const expectedSignature = createHmac('sha256', key).update(encodedPayload).digest();
   let actualSignature: Buffer;
   try { actualSignature = Buffer.from(suppliedSignature, 'base64url'); } catch { return null; }

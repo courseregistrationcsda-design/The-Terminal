@@ -26,9 +26,10 @@ The Terminal is a private registrar and operations workspace for Cordillera Scho
 ## Authentication & Staff Roster
 
 - Owner authentication uses the server-only `TERMINAL_OWNER_CODE`; the value must never be committed or included in browser bundles.
-- Registrar access uses an email plus a randomly generated six-digit weekly OTP. Store only `SHA-256(staffId + ':' + code)` and an expiration timestamp (seven days) in `public.terminal_staff`.
+- Registrar access uses an email plus a randomly generated six-digit weekly OTP. Store only `HMAC-SHA-256(staffId + ':' + code)`, keyed by `TERMINAL_SESSION_SECRET` (fallback: `SUPABASE_SERVICE_ROLE_KEY`), and an expiration timestamp (seven days) in `public.terminal_staff`. Do not accept legacy unkeyed OTP hashes; staff with pre-hardening codes must request a new weekly code after rollout.
 - Session identity is signed in the HTTP-only `terminal_session` cookie and contains `last_activity`, `fullName`, `email`, `role`, and, for staff, `staffId`.
-- `GET /api/session` reports the verified identity. `app/api/staff/route.ts` protects roster reads and mutations by requiring a verified Owner session. Login failure throttling currently uses in-process memory; it is not a distributed rate limiter.
+- `GET /api/session` reports the verified identity. `app/api/staff/route.ts` protects roster reads and mutations by requiring a verified Owner session. Staff login atomically updates `last_login_at` with an `is_active = true` condition and rejects sign-in if no active row is returned.
+- Weekly code requests are serialized per email within a server process and send mail only after Supabase confirms the updated OTP hash row. This in-process queue is not a distributed lock across serverless instances. Login failure throttling is also process-local, not a distributed rate limiter.
 - `supabase/migrations/20261220_terminal_staff.sql` creates the roster and seeds only the Owner record. RLS is enabled. Server-side staff APIs use the service-role key and bypass RLS; do not add broad `anon`/`authenticated` policies to this table because that would expose or permit tampering with roster/OTP data.
 - **Known access-control limitation:** disabling a staff roster entry blocks subsequent staff sign-ins but does not revoke an already-issued stateless session immediately. Existing sessions remain subject to the idle timeout. Treat immediate session revocation as an unresolved security requirement before claiming it is implemented.
 
@@ -61,9 +62,11 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
-| 2.8.19 | `9483a8348d7252c619793c393e33e6ec28d78dcf` | Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, named Profile identity, Operations and RA 10173 disclosures. | PR #54 merged; Vercel, Sourcery, and Vercel Preview Comments checks passed. Production rollout was not independently verified in this document. |
+| 2.8.19 | `0d5b150dfa1635ba6531f47d31a800683c8d87ec` | Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, named Profile identity, Operations and RA 10173 disclosures, and repository governance/architecture documentation. | PR #55 is the latest merged change; Vercel, Sourcery, and Vercel Preview Comments checks passed. Production rollout was not independently verified in this document. |
 
 ### 2.8.19 Schema & API additions
+
+The 2.8.19 hardening patch adds no database schema changes. The login route now confirms the active staff update before creating a session and confirms persisted OTP values before sending email.
 
 - Added `public.terminal_staff` via `supabase/migrations/20261220_terminal_staff.sql`; owner seed: Niño Jose Seriosa (`courseregistration.csda@gmail.com`).
 - Added `POST /api/login` modes for Owner and staff, plus the neutral `action: 'request-code'` response for weekly code requests.

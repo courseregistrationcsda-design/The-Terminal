@@ -4,6 +4,7 @@ Every AI coding agent operating in this repository MUST read and obey these rule
 
 ## 1. Strict Scope & MoSCoW Control
 - **Touch Only Explicit Instructions:** Modify, add, or remove ONLY the exact files, components, routes, and behaviors explicitly requested in the active prompt.
+- **Living Spec Authorization:** Updating `PROJECT_SPEC.md` is implicitly authorized when implementing a feature/version batch, so merged batches can be documented with version, commit SHA, schema/API additions, and current status.
 - **Zero Bonus Refactoring:** Never rename, reformat, restyle, or "clean up" untouched files, copy, or spacing.
 - **MoSCoW Discipline:** Implement **MUST** requirements first and verify them before adding **SHOULD** polish. Strictly obey all **WON'T** exclusions.
 
@@ -25,7 +26,7 @@ Every AI coding agent operating in this repository MUST read and obey these rule
 
 ## 4. Security, Privacy & Philippine DPA (`RA 10173`) Guardrails
 - **Zero Hardcoded Secrets:** Never hardcode PINs, passwords, API keys, or service-role tokens in source code, SQL migrations, or `.env.example`. Always read secrets from `process.env.*`.
-- **Database & RLS Integrity:** Any new Supabase table must include explicit role grants (`GRANT ALL ON TABLE public.<table_name> TO anon, authenticated, service_role;`), permissive or least-privilege RLS policies, and `NOTIFY pgrst, 'reload schema';`.
+- **Database & RLS Integrity:** Any new Supabase table must use least-privilege role grants (`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.<table_name> TO <required_roles>;`—never grant `ALL` or `TRUNCATE` by default), a least-privilege RLS policy, and `NOTIFY pgrst, 'reload schema';`. Keep private tables such as `terminal_staff` accessible through `service_role` only; never add broad `anon` or `authenticated` policies to private data.
 - **State & Error Honesty:** Never report success in the UI before the server/database confirms `200`/`201`. Always include loading, empty, error, and retry states.
 
 ## 5. Living Spec Maintenance
