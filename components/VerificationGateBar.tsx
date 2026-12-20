@@ -57,11 +57,12 @@ export default function VerificationGateBar({ submission, confirmedPaymentCount,
       const proof = proofFromSessionStorage();
       const response = await fetch('/api/data', {
         method: 'PATCH', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values, ...(proof || {}) }),
+        body: JSON.stringify({ table: 'submissions', id: submission.id, ...values, ...(Object.prototype.hasOwnProperty.call(values, 'registrar_notes') ? { expected_registrar_notes: submission.registrar_notes ?? null } : {}), ...(proof || {}) }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to save verification update.');
-      onSubmissionChange(values);
+      const saved = Array.isArray(result) ? result[0] : null;
+      onSubmissionChange(saved || values);
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to save verification update.'); }
     finally { setBusy(false); }
   };

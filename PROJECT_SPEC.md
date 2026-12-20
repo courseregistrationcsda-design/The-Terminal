@@ -63,6 +63,7 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
+| 2.8.21 | Pending | Server-verified staff audit trail for submission status changes, Registrar Notes, and sent replies. | Local implementation pending build verification; migration must be applied before production deployment. |
 | 2.8.20 | Pending | Immediate Registrar session revocation through a live `session_version` check on `/api/session`; suspension, weekly code rotation, and deletion revoke existing sessions. | Local implementation and build verification in progress; migration must be applied to Supabase before production deployment. |
 | 2.8.19 | `d72ebe43337c9b5a89be2140eeeaa00fe064daf9` | Live baseline: Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, session-cookie persistence, and direct session-gated workspace access. | PR #61 merged to `main`; Vercel, Sourcery, and Vercel Preview Comments checks passed. |
 
@@ -74,6 +75,12 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 - Added `POST /api/login` modes for Owner and staff, plus the neutral `action: 'request-code'` response for weekly code requests.
 - Added `GET /api/session` for verified signed identity and Owner-protected `GET`, `POST`, `PATCH`, and `DELETE /api/staff` roster operations.
 - Weekly OTP expiration: 7 days. Session maximum lifetime: 12 hours; workspace inactivity sign-out: 15 minutes. Login lockout: 5 failed attempts for 15 minutes (current limiter is process-local).
+
+### 2.8.21 Schema & API additions
+
+- Added idempotent `public.submissions.last_updated_by text` and `audit_log jsonb NOT NULL DEFAULT '[]'::jsonb` columns via `supabase/migrations/20261220_submission_audit_trail.sql`; the migration notifies PostgREST to reload its schema cache. Follow-up migration `20261221_submission_audit_trail_atomicity.sql` serializes appends and persists email retry metadata. Reconciliation migration `20261222_submission_audit_trail_reconciliation.sql` stores immutable audit events in a restricted ledger while projecting the latest 200 chronologically, applies vault-note appends under the submission row lock, reconciles pending vault/email events, wraps payment recording with signed-in actor attribution, and provides idempotent outbound-send claims to prevent duplicate replies.
+- Submission status and Registrar Note mutations require a verified, active `terminal_session` cookie. The server rechecks staff activation and `session_version`, derives identity from the signed session, appends structured timestamped entries, and updates `last_updated_by`; client-provided audit fields are rejected. Sent outbound email replies are recorded and pending audit events are reconciled on subsequent sends.
+- The submission detail panel shows last-handler attribution and a compact chronological audit history formatted in Asia/Manila time.
 
 ### 2.8.20 Schema & API additions
 

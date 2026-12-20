@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { hasActiveVaultProof } from '@/lib/vaultProof';
+import { verifyActiveSession } from '@/lib/staffAuth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,6 +57,8 @@ function safePathSegment(value: string): string {
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await verifyActiveSession(request);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return errorResponse('submissionId is required', 400);
@@ -78,6 +81,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await verifyActiveSession(request);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let fields: Record<string, unknown>;
   let receipt: File | undefined;
@@ -146,7 +151,7 @@ export async function POST(request: NextRequest) {
     receipt_url = supabase.storage.from(RECEIPT_BUCKET).getPublicUrl(storagePath).data.publicUrl;
   }
 
-  const { data: recorded, error: recordError } = await supabase.rpc('record_submission_payment', {
+  const { data: recorded, error: recordError } = await supabase.rpc('record_submission_payment_audited', {
     p_submission_id: submission_id,
     p_reference_id: reference_id,
     p_app_id: app_id,
@@ -161,6 +166,8 @@ export async function POST(request: NextRequest) {
     p_net_total: netTotal,
     p_original_schedule: originalSchedule ?? null,
     p_revised_schedule: revisedSchedule ?? null,
+    p_actor_name: auth.session.fullName,
+    p_actor_role: auth.session.role,
   });
   if (recordError || !recorded) {
     if (receipt_path) await supabase.storage.from(RECEIPT_BUCKET).remove([receipt_path]);

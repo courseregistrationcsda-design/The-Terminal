@@ -1,4 +1,6 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import type { NextRequest } from 'next/server';
+import { supabase } from '@/lib/supabase';
 
 export const STAFF_SESSION_COOKIE = 'terminal_session';
 export const STAFF_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -78,6 +80,22 @@ export function verifyStaffSession(token: string, now = Date.now()): StaffSessio
     if (payload.sessionVersion !== undefined && (!Number.isSafeInteger(payload.sessionVersion) || payload.sessionVersion < 1)) return null;
     return payload;
   } catch { return null; }
+}
+
+export async function verifyActiveSession(request: NextRequest) {
+  const session = verifyStaffSession(request.cookies.get(STAFF_SESSION_COOKIE)?.value || '');
+  if (!session) return { session: null, status: 401 as const };
+  if (session.role !== 'Owner') {
+    if (!session.staffId || !Number.isSafeInteger(session.sessionVersion) || Number(session.sessionVersion) < 1) {
+      return { session: null, status: 401 as const };
+    }
+    const { data: staff, error } = await supabase.from('terminal_staff').select('is_active,session_version').eq('id', session.staffId).maybeSingle();
+    if (error) return { session: null, status: 503 as const };
+    if (!staff || staff.is_active !== true || Number(staff.session_version) !== Number(session.sessionVersion)) {
+      return { session: null, status: 401 as const };
+    }
+  }
+  return { session, status: 200 as const };
 }
 
 export function createStaffSession(identity: StaffIdentity, now = Date.now()) {
