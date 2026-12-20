@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { sendSubmissionPushAlert } from '@/lib/webPush';
 import nodemailer from 'nodemailer';
 import { normalizeSubmission } from '@/lib/submissions';
 
@@ -61,6 +62,9 @@ export async function POST(req: NextRequest) {
   const submission = normalizeSubmission(payload);
   const { data, error } = await supabase.from('submissions').insert(submission).select('id').single();
   if (error) return jsonWithCors({ error: error.message }, 400);
+  // Next's after() keeps dispatch outside the webhook response path. The push helper
+  // catches configuration, database, and delivery failures so intake is unaffected.
+  after(async () => { await sendSubmissionPushAlert(); });
 
   const normalizedClientEmail = String(payload.email || payload.contact_email || payload.client_email || payload.parentEmail || '').trim().toLowerCase();
   const referenceId = String(payload.reference_id || payload.referenceId || data.id);
