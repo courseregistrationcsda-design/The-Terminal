@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.20',
-  summary: 'Added immediate Registrar session revocation through versioned sessions, invalidated on staff suspension, weekly code rotation, or deletion.'
+  version: '2.8.21',
+  summary: 'Added server-verified staff attribution and an audit trail for submission status changes, Registrar Notes, and sent email replies.'
 };

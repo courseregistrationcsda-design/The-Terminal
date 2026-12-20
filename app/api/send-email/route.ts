@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { STAFF_SESSION_COOKIE, verifyStaffSession } from '@/lib/staffAuth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FOOTER = 'Cordillera School of Digital Arts, Inc. · Baguio City, Philippines';
@@ -28,6 +29,8 @@ function emailHtml(body: string, imageUrls: string[] = []): string {
 }
 
 export async function POST(request: NextRequest) {
+  const session = verifyStaffSession(request.cookies.get(STAFF_SESSION_COOKIE)?.value || '');
+  if (!session) return NextResponse.json({ error: 'Unauthorized — verified staff session required.' }, { status: 401 });
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   let payload: Record<string, unknown>;
   try {
@@ -95,7 +98,15 @@ export async function POST(request: NextRequest) {
       message_id: messageId,
       sent_at: new Date().toISOString(),
     });
-    return error;
+    if (error) return error;
+    const auditEntry = { id: crypto.randomUUID(), at: new Date().toISOString(), actorName: session.fullName, actorRole: session.role, action: 'email', summary: `Sent email reply: \"${subject}\"` };
+    const { error: auditError } = await supabase.rpc('update_submission_with_audit', {
+      p_submission_id: submissionId,
+      p_values: {},
+      p_audit_entries: [auditEntry],
+      p_actor_label: `${session.fullName} · ${session.role}`,
+    });
+    return auditError || null;
   };
 
   if (!rootSubject) {
