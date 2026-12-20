@@ -5,7 +5,7 @@ const SESSION_TIMEOUT_MESSAGE = 'Session expired. Sign in again to continue.';
 
 const PUBLIC_PATHS = new Set([
   '/api/login', '/api/logout', '/api/catch', '/api/version',
-  '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico', '/api/export-zip/download',
+  '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico', '/api/export-zip/download', '/api/push/subscribe',
 ]);
 const encoder = new TextEncoder();
 const decodeBase64Url = (value: string) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=')), char => char.charCodeAt(0));
@@ -57,6 +57,7 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
 
 export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
+  if (pathname === '/icon-192.png') return NextResponse.rewrite(new URL('/icons/icon-192.png', req.url));
   if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/_next/')) return NextResponse.next();
   const session = await hasValidSession(req);
   if (session.valid) {
@@ -74,4 +75,4 @@ export async function middleware(req: NextRequest) {
   return NextResponse.redirect(new URL(reason ? `/login?reason=${reason}` : '/login', req.url));
 }
 
-export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*', '/sw.js', '/manifest.json', '/csda2027.webp'] };
+export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*', '/sw.js', '/manifest.json', '/csda2027.webp', '/icon-192.png'] };

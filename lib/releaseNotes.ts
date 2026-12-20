@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.21',
-  summary: 'Added server-verified staff attribution and an audit trail for submission status changes, Registrar Notes, and sent email replies.'
+  version: '2.8.22',
+  summary: 'Extended staff shifts to 12 hours, added a one-tap privacy curtain, and introduced persistent Web Push alerts for new intake.'
 };
