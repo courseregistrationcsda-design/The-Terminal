@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
       const { data: attempt, error: durableError } = await database.from('submission_email_send_attempts')
         .update({ state: 'sent', response: { messageId: thread.message_id, subject: thread.subject, warning: 'Email delivered; conversation and activity records are being reconciled.' }, outbound_payload: payload, updated_at: new Date().toISOString() })
         .eq('idempotency_key', attemptKey).select('idempotency_key').maybeSingle();
-      if (durableError || !attempt) return { threadError: durableError || new Error('Unable to persist outbound recovery record.') };
+      if (durableError || !attempt) return { threadError: durableError || new Error('Unable to persist outbound recovery record.'), auditEntryId: event.id };
     }
     const { error: threadError } = await database.from('submission_emails')
       .upsert(thread, { onConflict: 'audit_entry_id' }).select('id').maybeSingle();
@@ -129,16 +129,15 @@ export async function POST(request: NextRequest) {
     return { auditEntryId: event.id };
   };
 
-  const storeOutbound = async (senderEmail: string, messageId: string | null, database = createBoundedPersistenceClient(AbortSignal.timeout(4000))): Promise<{ threadError?: unknown; auditError?: unknown; auditEntryId?: string }> => {
-    const sentAt = new Date().toISOString();
-    const auditEntry = { id: crypto.randomUUID(), at: sentAt, actorName: session.fullName, actorRole: session.role, action: 'email', summary: `Sent email reply: "${subject}"`.slice(0, 240) };
-    const thread = {
-      submission_id: submissionId, direction: 'outbound', sender_email: senderEmail,
-      recipient_email: to, subject, body: storedBody, message_id: messageId, sent_at: sentAt,
-      audit_entry_id: auditEntry.id, audit_actor_name: session.fullName,
-      audit_actor_role: session.role, audit_completed_at: null,
-    };
-    return persistOutboundPayload({ thread, auditEntry }, idempotencyKey, false, database);
+  let outboundRecoveryPayload: any = null;
+  const storeOutbound = async (_senderEmail: string, messageId: string | null, database = createBoundedPersistenceClient(AbortSignal.timeout(4000))): Promise<{ threadError?: unknown; auditError?: unknown; auditEntryId?: string }> => {
+    if (!outboundRecoveryPayload) return { threadError: new Error('Outbound delivery intent is missing.') };
+    const payload = { ...outboundRecoveryPayload, thread: { ...outboundRecoveryPayload.thread, message_id: messageId } };
+    outboundRecoveryPayload = payload;
+    const firstAttempt = await persistOutboundPayload(payload, idempotencyKey, false, database);
+    if (!firstAttempt.threadError && !firstAttempt.auditError) return firstAttempt;
+    // The first four-second signal may have expired; make one fresh bounded recovery attempt.
+    return persistOutboundPayload(payload, idempotencyKey, false, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
   };
 
   const reconcilePendingEmailAudit = async (targetSubmissionId: string, database = createBoundedPersistenceClient(AbortSignal.timeout(4000))) => {
@@ -291,6 +290,21 @@ export async function POST(request: NextRequest) {
       return error;
     }
   };
+  const plannedSender = hasSmtp && smtpUser ? smtpUser : (process.env.RESEND_FROM_EMAIL || 'CSDA Registrar <onboarding@resend.dev>').match(/<([^>]+)>/)?.[1] || process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
+  const plannedSentAt = new Date().toISOString();
+  const plannedAuditEntry = { id: crypto.randomUUID(), at: plannedSentAt, actorName: session.fullName, actorRole: session.role, action: 'email', summary: `Sent email reply: "${subject}"`.slice(0, 240) };
+  outboundRecoveryPayload = {
+    thread: { submission_id: submissionId, direction: 'outbound', sender_email: plannedSender, recipient_email: to, subject, body: storedBody, message_id: null, sent_at: plannedSentAt, audit_entry_id: plannedAuditEntry.id, audit_actor_name: session.fullName, audit_actor_role: session.role, audit_completed_at: null },
+    auditEntry: plannedAuditEntry,
+  };
+  const intentDatabase = createBoundedPersistenceClient(AbortSignal.timeout(4000));
+  const { data: intent, error: intentError } = await intentDatabase.from('submission_email_send_attempts')
+    .update({ outbound_payload: outboundRecoveryPayload, updated_at: new Date().toISOString() })
+    .eq('idempotency_key', idempotencyKey).select('idempotency_key').maybeSingle();
+  if (intentError || !intent) {
+    await finishSend('failed', { error: 'Unable to save outbound recovery intent; no email was sent.' }, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
+    return NextResponse.json({ ok: false, error: 'Unable to save outbound recovery intent; no email was sent.' }, { status: 503 });
+  }
   if (hasSmtp && smtpUser && smtpPass) {
     const smtpHost = (process.env.SMTP_HOST || 'https://gmail.com').replace(/^https?:\/\//, '');
     const smtpPort = Number(process.env.SMTP_PORT || 465);
@@ -322,9 +336,9 @@ export async function POST(request: NextRequest) {
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
-      const warning = await settleEmailAudit(storage, deliveryPersistence);
+      const warning = await settleEmailAudit(storage, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
       const result = { messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences, ...(warning ? { warning } : {}) };
-      await finishSend('sent', result, deliveryPersistence);
+      if (!storage.threadError && !storage.auditError) await finishSend('sent', result, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
       return NextResponse.json({ ok: true, ...result });
     } catch (error) {
       console.error('Registrar SMTP delivery failed or could not be confirmed:', error);
@@ -366,9 +380,9 @@ export async function POST(request: NextRequest) {
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
-      const warning = await settleEmailAudit(storage, deliveryPersistence);
+      const warning = await settleEmailAudit(storage, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
       const result = { messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences, ...(warning ? { warning } : {}) };
-      await finishSend('sent', result, deliveryPersistence);
+      if (!storage.threadError && !storage.auditError) await finishSend('sent', result, createBoundedPersistenceClient(AbortSignal.timeout(4000)));
       return NextResponse.json({ ok: true, ...result });
     } catch (error) {
       console.error('Registrar Resend request failed or delivery could not be confirmed:', error);

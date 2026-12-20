@@ -266,7 +266,10 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
       const body = `Payment schedule copy for ${studentName || 'student'} (Ref ${referenceId})\\n${version.version_label}\\nNet total: ${money(Number(version.net_total))}\\nTotal paid: ${money(Number(version.total_paid))}\\nBalance due: ${money(Number(version.balance_due))}\\n\\n${schedule}`;
       const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idempotencyKey, to: parentEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Unable to send copy in the existing thread.');
+      if (!response.ok || response.status === 202 || result.retrySameKey) {
+        if (response.status === 409) delete copyIdempotencyKeys.current[version.version_number];
+        throw new Error(result.warning || result.error || 'Email delivery is not confirmed yet; retry with the same key.');
+      }
       setCopyStates((current) => ({ ...current, [version.version_number]: 'sent' }));
       delete copyIdempotencyKeys.current[version.version_number];
       if (typeof result.warning === 'string') setError(result.warning);

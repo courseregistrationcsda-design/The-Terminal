@@ -225,7 +225,10 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       const messageBody = `Updated payment schedule for ${studentName || 'the student'} (Ref ${referenceId})\\n${version.version_label}\\nNet total: ${money(Number(version.net_total))}\\nTotal paid: ${money(Number(version.total_paid))}\\nBalance due: ${money(Number(version.balance_due))}\\n\\n${scheduleLines}`;
       const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idempotencyKey: scheduleCopyIdempotencyKey.current, to: recipientEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body: messageBody }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Unable to send schedule copy in the existing thread.');
+      if (!response.ok || response.status === 202 || result.retrySameKey) {
+        if (response.status === 409) scheduleCopyIdempotencyKey.current = '';
+        throw new Error(result.warning || result.error || 'Email delivery is not confirmed yet; retry with the same key.');
+      }
       setScheduleCopyState('sent');
       scheduleCopyIdempotencyKey.current = '';
       if (typeof result.warning === 'string') setScheduleCopyError(result.warning);
