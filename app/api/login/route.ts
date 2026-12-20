@@ -127,6 +127,8 @@ async function requestStaffCode(emailValue: unknown, request: NextRequest) {
         const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
         if (error) throw error;
         if (!staff) return;
+        const currentExpiry = staff.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
+        if (staff.weekly_otp_hash && Number.isFinite(currentExpiry) && currentExpiry > Date.now()) return;
         const code = generateWeeklyStaffCode();
         const otpHash = hashWeeklyStaffCode(String(staff.id), code);
         const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
