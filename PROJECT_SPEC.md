@@ -1,6 +1,6 @@
 # The Terminal — Project Specification & Living Architecture
 
-_Last reviewed: 2026-12-20 · Current release: 2.8.19_
+_Last reviewed: 2026-12-18 · Current release: 2.8.23_
 
 ## Product
 
@@ -64,6 +64,7 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
+| 2.8.23 | Pending | Personalized one-tap plain-text registrar replies, Philippine mobile copy/call/Viber actions, and optional next-New auto-advance triage. | Local build and responsive source audit verified at 375px, 768px, and 1280px; new actions use 44px minimum hit areas. No schema or API changes; local only. |
 | 2.8.22 | Pending | 12-hour workday session, one-tap privacy curtain, persistent Web Push intake alerts. | Local build verified; apply the push-subscription migrations and configure VAPID environment variables before deployment. |
 | 2.8.21 | Pending | Server-verified staff audit trail for submission status changes, Registrar Notes, and sent replies. | Local implementation pending build verification; migration must be applied before production deployment. |
 | 2.8.20 | Pending | Immediate Registrar session revocation through a live `session_version` check on `/api/session`; suspension, weekly code rotation, and deletion revoke existing sessions. | Local implementation and build verification in progress; migration must be applied to Supabase before production deployment. |
@@ -77,6 +78,13 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 - Added `POST /api/login` modes for Owner and staff, plus the neutral `action: 'request-code'` response for weekly code requests.
 - Added `GET /api/session` for verified signed identity and Owner-protected `GET`, `POST`, `PATCH`, and `DELETE /api/staff` roster operations.
 - Weekly OTP expiration: 7 days. Session maximum lifetime: 12 hours; workspace inactivity sign-out: 15 minutes. Login lockout: 5 failed attempts for 15 minutes (current limiter is process-local).
+
+### 2.8.23 Registrar triage
+
+- Added four applicant/course/reference-personalized plain-text replies to the existing single-thread email composer. Bank instructions request a deposit-slip photo in the same email thread; slot/orientation, missing-information, and follow-up replies are also available as horizontally scrollable, touch-sized quick-reply pills.
+- Philippine mobile numbers are normalized from local or international forms for copy, `tel:` calling, and Viber chat links. Unsupported or invalid numbers receive no unsafe quick-action links.
+- The optional “Auto-advance next New” control advances only after a successful Called/Confirmed update or sent thread reply, selecting the next New submission and closing the detail drawer when none remains. `/`, J/ArrowDown, K/ArrowUp, and Escape keyboard navigation preserve editable-field and existing modal behavior.
+- No schema or API changes; outbound replies retain the existing locked-subject and in-reply-to thread semantics, and existing Confirmed-status proof and archive confirmation safeguards remain in force.
 
 ### 2.8.22 Schema & API additions
 

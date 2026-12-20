@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.22',
-  summary: 'Extended staff shifts to 12 hours, added a one-tap privacy curtain, and introduced persistent Web Push alerts for new intake.'
+  version: '2.8.23',
+  summary: 'Added personalized one-tap registrar replies, Philippine mobile quick actions, and optional auto-advance triage.'
 };
