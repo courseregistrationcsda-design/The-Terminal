@@ -16,7 +16,7 @@ async function sign(payload: string, secret: string) {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))));
 }
 
-async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; refreshed?: string; expired: boolean }> {
+async function hasValidSession(request: NextRequest, refreshActivity: boolean): Promise<{ valid: boolean; refreshed?: string; expired: boolean }> {
   const secret = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
   const token = request.cookies.get(REGISTRAR_SESSION_COOKIE)?.value || '';
   if (!secret || !token) return { valid: false, expired: false };
@@ -32,6 +32,7 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
     const now = Date.now();
     if (!Number.isSafeInteger(lastActivity) || lastActivity > now + 30_000) return { valid: false, expired: false };
     if (now - lastActivity > REGISTRAR_SESSION_IDLE_MS) return { valid: false, expired: true };
+    if (!refreshActivity) return { valid: true, expired: false };
     const refreshedPayload = btoa(JSON.stringify({ ...parsed, last_activity: now })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
     return { valid: true, refreshed: `${refreshedPayload}.${await sign(refreshedPayload, secret)}`, expired: false };
   } catch { return { valid: false, expired: false }; }
@@ -40,19 +41,20 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
 export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
   if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/_next/')) return NextResponse.next();
-  const session = await hasValidSession(req);
+  const refreshActivity = !pathname.startsWith('/api/') || req.headers.get('x-terminal-user-active') === '1';
+  const session = await hasValidSession(req, refreshActivity);
   if (session.valid) {
     const response = NextResponse.next();
-    response.cookies.set(REGISTRAR_SESSION_COOKIE, session.refreshed!, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
+    if (session.refreshed) response.cookies.set(REGISTRAR_SESSION_COOKIE, session.refreshed, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
     return response;
   }
   if (pathname.startsWith('/api/')) {
     const response = NextResponse.json({ error: session.expired ? SESSION_TIMEOUT_MESSAGE : 'Unauthorized — registrar login required.' }, { status: 401 });
-    if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0 });
+    if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0, expires: new Date(0) });
     return response;
   }
   const response = NextResponse.redirect(new URL(session.expired ? '/login?reason=timeout' : '/login', req.url));
-  if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0 });
+  if (session.expired) response.cookies.set(REGISTRAR_SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0, expires: new Date(0) });
   return response;
 }
 

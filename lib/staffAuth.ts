@@ -45,8 +45,14 @@ export function verifyWeeklyStaffCode(staffId: string, code: string, expectedHas
   return hmacMatches || legacyMatches;
 }
 
-export function generateWeeklyStaffCode() {
-  return String(randomInt(100_000, 1_000_000));
+export function generateWeeklyStaffCode(isForbidden?: (candidate: string) => boolean) {
+  const ownerCode = process.env.TERMINAL_OWNER_CODE?.trim();
+  for (let attempt = 0; attempt < 10_000; attempt += 1) {
+    const candidate = String(randomInt(100_000, 1_000_000));
+    if (candidate === ownerCode || isForbidden?.(candidate)) continue;
+    return candidate;
+  }
+  throw new Error('Unable to generate a unique weekly access code.');
 }
 
 export function verifyOwnerCode(code: string, expectedCode: string) {

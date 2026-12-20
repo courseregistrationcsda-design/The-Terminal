@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { createClient } from '@supabase/supabase-js';
-import { generateWeeklyStaffCode, hashWeeklyStaffCode, STAFF_CODE_TTL_MS, STAFF_SESSION_COOKIE, verifyStaffSession } from '@/lib/staffAuth';
+import { generateWeeklyStaffCode, hashWeeklyStaffCode, STAFF_CODE_TTL_MS, STAFF_SESSION_COOKIE, verifyStaffSession, verifyWeeklyStaffCode } from '@/lib/staffAuth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_STAFF_FIELDS = 'id,full_name,email,role,is_active,otp_expires_at,last_login_at,created_at';
@@ -49,7 +49,10 @@ async function emailWeeklyCode(email: string, fullName: string, code: string, ex
 }
 
 async function issueCode(supabase: NonNullable<ReturnType<typeof getAdminSupabase>>, staff: { id: string; full_name: string; email: string }, welcome = false) {
-  const code = generateWeeklyStaffCode();
+  const now = new Date();
+  const { data: activeRows, error: activeRowsError } = await supabase.from('terminal_staff').select('id,weekly_otp_hash').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', now.toISOString());
+  if (activeRowsError) throw activeRowsError;
+  const code = generateWeeklyStaffCode(candidate => (activeRows || []).some(row => row.weekly_otp_hash && verifyWeeklyStaffCode(String(row.id), candidate, String(row.weekly_otp_hash))));
   const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
   const { error } = await supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(staff.id, code), otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
   if (error) throw error;
