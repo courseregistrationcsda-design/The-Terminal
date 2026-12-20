@@ -38,7 +38,10 @@ export function hashWeeklyStaffCode(staffId: string, code: string) {
 export function verifyWeeklyStaffCode(staffId: string, code: string, expectedHash: string) {
   const actual = Buffer.from(hashWeeklyStaffCode(staffId, code), 'hex');
   const expected = Buffer.from(expectedHash, 'hex');
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  if (actual.length === expected.length && timingSafeEqual(actual, expected)) return true;
+  // Temporary rolling-deployment compatibility: expire naturally with the existing OTP TTL.
+  const legacy = createHash('sha256').update(`${staffId}:${code}`).digest();
+  return expected.length === legacy.length && timingSafeEqual(legacy, expected);
 }
 
 export function generateWeeklyStaffCode() {
