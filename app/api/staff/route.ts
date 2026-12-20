@@ -48,14 +48,16 @@ async function emailWeeklyCode(email: string, fullName: string, code: string, ex
   throw new Error('Email delivery is not configured.');
 }
 
-async function issueCode(supabase: NonNullable<ReturnType<typeof getAdminSupabase>>, staff: { id: string; full_name: string; email: string }, welcome = false) {
+async function issueCode(supabase: NonNullable<ReturnType<typeof getAdminSupabase>>, staff: { id: string; full_name: string; email: string }, welcome = false, bumpSessionVersion = false, currentSessionVersion = 1) {
   const now = new Date();
   const { data: activeRows, error: activeRowsError } = await supabase.from('terminal_staff').select('id,weekly_otp_hash').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', now.toISOString());
   if (activeRowsError) throw activeRowsError;
   const code = generateWeeklyStaffCode(candidate => (activeRows || []).some(row => row.weekly_otp_hash && verifyWeeklyStaffCode(String(row.id), candidate, String(row.weekly_otp_hash))));
   const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
-  const { error } = await supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(staff.id, code), otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
-  if (error) throw error;
+  let updateQuery = supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(staff.id, code), otp_expires_at: expiresAt.toISOString(), ...(bumpSessionVersion ? { session_version: currentSessionVersion + 1 } : {}) }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
+  if (bumpSessionVersion) updateQuery = updateQuery.eq('session_version', currentSessionVersion);
+  const { data: updated, error } = await updateQuery.select('id').maybeSingle();
+  if (error || !updated) throw error || new Error('Staff session changed during code rotation; retry the request.');
   try {
     await emailWeeklyCode(staff.email, staff.full_name, code, expiresAt, welcome);
     return { expiresAt: expiresAt.toISOString(), emailSent: true };
@@ -100,13 +102,13 @@ export async function PATCH(request: NextRequest) {
   try { payload = await request.json(); } catch { return NextResponse.json({ ok: false, error: 'Invalid request.' }, { status: 400 }); }
   const id = typeof payload.id === 'string' ? payload.id : '';
   if (!id) return NextResponse.json({ ok: false, error: 'Staff id is required.' }, { status: 400 });
-  const { data: staff, error: lookupError } = await context.supabase!.from('terminal_staff').select('id,full_name,email,role,is_active').eq('id', id).maybeSingle();
+  const { data: staff, error: lookupError } = await context.supabase!.from('terminal_staff').select('id,full_name,email,role,is_active,session_version').eq('id', id).maybeSingle();
   if (lookupError) return NextResponse.json({ ok: false, error: 'Unable to load this staff member.' }, { status: 500 });
   if (!staff) return NextResponse.json({ ok: false, error: 'Staff member not found.' }, { status: 404 });
   if (staff.role === 'Owner') return NextResponse.json({ ok: false, error: 'The Owner record cannot be changed here.' }, { status: 403 });
   if (payload.action === 'rotate-otp') {
     try {
-      const delivery = await issueCode(context.supabase!, staff);
+      const delivery = await issueCode(context.supabase!, staff, false, true, Number(staff.session_version ?? 1));
       const { data: updated, error } = await context.supabase!.from('terminal_staff').select(PUBLIC_STAFF_FIELDS).eq('id', id).maybeSingle();
       if (error) return NextResponse.json({ ok: false, error: 'Code was issued, but the roster could not be refreshed.' }, { status: 500 });
       return NextResponse.json({ ok: true, staff: updated, emailSent: delivery.emailSent });
@@ -117,7 +119,10 @@ export async function PATCH(request: NextRequest) {
   }
   if (payload.action === 'toggle-active') {
     const isActive = typeof payload.is_active === 'boolean' ? payload.is_active : !staff.is_active;
-    const { data: updated, error } = await context.supabase!.from('terminal_staff').update({ is_active: isActive }).eq('id', id).neq('role', 'Owner').select(PUBLIC_STAFF_FIELDS).maybeSingle();
+    const currentSessionVersion = Number(staff.session_version ?? 1);
+    let updateQuery = context.supabase!.from('terminal_staff').update({ is_active: isActive, ...(!isActive ? { session_version: currentSessionVersion + 1 } : {}) }).eq('id', id).neq('role', 'Owner');
+    if (!isActive) updateQuery = updateQuery.eq('session_version', currentSessionVersion);
+    const { data: updated, error } = await updateQuery.select(PUBLIC_STAFF_FIELDS).maybeSingle();
     if (error || !updated) return NextResponse.json({ ok: false, error: 'Unable to update this staff member.' }, { status: 500 });
     return NextResponse.json({ ok: true, staff: updated });
   }

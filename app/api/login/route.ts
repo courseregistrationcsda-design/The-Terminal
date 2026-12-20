@@ -221,7 +221,7 @@ export async function POST(req: NextRequest) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Staff authentication is not configured on the server.' }, { status: 503 });
   }
-  const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
+  const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at,session_version').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
   if (staffError) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Unable to verify staff access right now.' }, { status: 503 });
@@ -237,11 +237,11 @@ export async function POST(req: NextRequest) {
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
   const staff = matchingStaff[0];
-  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('role', 'Registrar').eq('is_active', true).eq('weekly_otp_hash', staff.weekly_otp_hash).eq('otp_expires_at', staff.otp_expires_at).select('id').maybeSingle();
+  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('role', 'Registrar').eq('is_active', true).eq('weekly_otp_hash', staff.weekly_otp_hash).eq('otp_expires_at', staff.otp_expires_at).eq('session_version', staff.session_version ?? 1).select('id,session_version').maybeSingle();
   if (updateError) return NextResponse.json({ ok: false, error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
   if (!activeStaff) return NextResponse.json({ ok: false, error: 'Staff access code changed or is no longer active.' }, { status: 403 });
   attemptsByClient.delete(key);
-  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: 'Registrar' };
+  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: 'Registrar', sessionVersion: Number(activeStaff.session_version ?? 1) };
   const response = NextResponse.json({ ok: true, role: 'Registrar' });
   setSessionCookie(response, createStaffSession(identity, now));
   return response;

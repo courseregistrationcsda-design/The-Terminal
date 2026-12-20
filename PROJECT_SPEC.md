@@ -17,7 +17,7 @@ The Terminal is a private registrar and operations workspace for Cordillera Scho
 ## Main Architecture
 
 - `app/page.tsx` is the authenticated registrar workspace and primary navigation shell. Once `GET /api/session` verifies the `terminal_session` cookie, it renders the workspace directly; unauthorized sessions redirect to `/login`. No secondary password gate remains inside the workspace. It provides submission review, email threads, payment and vault workflows, Operations navigation, and the signed-in Profile menu.
-- `app/login/page.tsx` provides one universal code-only login card; clicking the `T.` emblem reveals its masked code field. `middleware.ts` validates the signed `terminal_session` cookie and enforces the 15-minute idle timeout.
+- `app/login/page.tsx` provides one universal code-only login card; clicking the `T.` emblem reveals its masked code field. `middleware.ts` validates the signed `terminal_session` cookie with a 12-hour maximum lifetime; the workspace also signs out after 15 minutes of inactivity.
 - `lib/staffAuth.ts` hashes weekly OTPs and signs/verifies the session identity payload. Keep session signing configuration consistent with the middleware and existing registrar session verifier.
 - `components/OperationsWorkspace.tsx` contains Operations disclosures/security architecture, backup controls, and the Owner-only Authorized Personnel manager.
 - `components/BannerEmailStudio.tsx` manages Banner website notices, campaigns, and CSV audiences. Preserve client-side JPEG compression (at most 110 KB), inline `cid:csda-ad-banner` delivery, and PATCH artwork update/clear behavior.
@@ -27,11 +27,12 @@ The Terminal is a private registrar and operations workspace for Cordillera Scho
 
 - Owner authentication uses the server-only `TERMINAL_OWNER_CODE`; the value must never be committed or included in browser bundles.
 - Registrar access uses a randomly generated six-digit weekly OTP and does not require an email in the login request. Store only `HMAC-SHA-256(staffId + ':' + code)`, keyed by `TERMINAL_SESSION_SECRET` (fallback: `SUPABASE_SERVICE_ROLE_KEY`), and an expiration timestamp (seven days) in `public.terminal_staff`. Verification temporarily accepts legacy unkeyed SHA-256 hashes during rolling deployment; active codes expire after seven days.
-- Session identity is signed in the HTTP-only `terminal_session` cookie and contains `last_activity` in Unix milliseconds (`Date.now()`), `fullName`, `email`, `role`, and, for staff, `staffId`. The cookie is path-wide, SameSite=Lax, Secure in production, and has a 12-hour max age. The signed issue/activity timestamp uses Unix milliseconds and is checked as an absolute 12-hour session lifetime by both middleware and `GET /api/session`; the workspace also enforces a 15-minute client-side inactivity sign-out.
+- Session identity is signed in the HTTP-only `terminal_session` cookie and contains `last_activity` in Unix milliseconds (`Date.now()`), `fullName`, `email`, `role`, and, for Registrar staff, `staffId` and `sessionVersion`. The cookie is path-wide, SameSite=Lax, Secure in production, and has a 12-hour max age. The signed issue/activity timestamp uses Unix milliseconds and is checked as an absolute 12-hour session lifetime by both middleware and `GET /api/session`; the workspace also enforces a 15-minute client-side inactivity sign-out.
+- `GET /api/session` checks each Registrar session against the live `terminal_staff.is_active` and `session_version` values using service-role access. Suspension, weekly OTP rotation, or roster deletion immediately invalidates existing Registrar sessions; Owner sessions continue to use the configured Owner code and do not require a staff session version.
 - `GET /api/login` returns only whether any active Registrar exists; it never returns roster details. `POST /api/login` automatically checks the Owner code, then active Registrar OTPs, accepting `{code}` and legacy `{mode, code}` payloads. It rejects Owner-code/Registrar-OTP collisions, and Registrar code issuance excludes the Owner code and all unexpired active staff OTPs. Registrar authentication checks unexpired codes, atomically updates `last_login_at` against the matched active row and stored OTP values, and rejects ambiguous matches. `GET /api/session` reports the verified identity. `app/page.tsx` relies on that session check, redirects unauthorized requests to `/login`, and renders the workspace without a duplicate login gate. The client enforces a 15-minute inactivity sign-out and shares activity/logout signals across tabs; the signed cookie itself expires after 12 hours and is not rewritten by middleware responses. `app/api/staff/route.ts` protects roster reads and mutations by requiring a verified Owner session. The login client aborts sign-in requests after eight seconds and uses a full-page redirect after success.
 - Weekly code requests are serialized per email within a server process and send mail only after Supabase confirms the updated OTP hash row. This in-process queue is not a distributed lock across serverless instances. Login failure throttling is also process-local, not a distributed rate limiter.
-- `supabase/migrations/20261220_terminal_staff.sql` creates the roster and seeds only the Owner record. RLS is enabled. Server-side staff APIs use the service-role key and bypass RLS; do not add broad `anon`/`authenticated` policies to this table because that would expose or permit tampering with roster/OTP data.
-- **Known access-control limitation:** disabling a staff roster entry blocks subsequent staff sign-ins but does not revoke an already-issued stateless session immediately. Existing sessions remain subject to the idle timeout. Treat immediate session revocation as an unresolved security requirement before claiming it is implemented.
+- `supabase/migrations/20261220_terminal_staff.sql` creates the roster and seeds only the Owner record; `supabase/migrations/20261220_terminal_staff_session_version.sql` adds the idempotent `session_version` column for immediate session revocation. RLS is enabled. Server-side staff APIs use the service-role key and bypass RLS; do not add broad `anon`/`authenticated` policies to this table because that would expose or permit tampering with roster/OTP data.
+- **Resolved in v2.8.20, pending migration application:** `session_version` is checked live by `GET /api/session`; suspending staff, rotating their weekly code, or deleting their roster entry invalidates any previously issued Registrar session. Apply `supabase/migrations/20261220_terminal_staff_session_version.sql` before deploying the application code.
 
 ## Key API Surface
 
@@ -62,7 +63,8 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
-| 2.8.19 | `0d5b150dfa1635ba6531f47d31a800683c8d87ec` | Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, named Profile identity, Operations and RA 10173 disclosures, and repository governance/architecture documentation. | PR #55 is the latest merged change; Vercel, Sourcery, and Vercel Preview Comments checks passed. Production rollout was not independently verified in this document. |
+| 2.8.20 | Pending | Immediate Registrar session revocation through a live `session_version` check on `/api/session`; suspension, weekly code rotation, and deletion revoke existing sessions. | Local implementation and build verification in progress; migration must be applied to Supabase before production deployment. |
+| 2.8.19 | `d72ebe43337c9b5a89be2140eeeaa00fe064daf9` | Live baseline: Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, session-cookie persistence, and direct session-gated workspace access. | PR #61 merged to `main`; Vercel, Sourcery, and Vercel Preview Comments checks passed. |
 
 ### 2.8.19 Schema & API additions
 
@@ -71,7 +73,13 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 - Added `public.terminal_staff` via `supabase/migrations/20261220_terminal_staff.sql`; owner seed: Niño Jose Seriosa (`courseregistration.csda@gmail.com`).
 - Added `POST /api/login` modes for Owner and staff, plus the neutral `action: 'request-code'` response for weekly code requests.
 - Added `GET /api/session` for verified signed identity and Owner-protected `GET`, `POST`, `PATCH`, and `DELETE /api/staff` roster operations.
-- Weekly OTP expiration: 7 days. Session inactivity timeout: 15 minutes. Login lockout: 5 failed attempts for 15 minutes (current limiter is process-local).
+- Weekly OTP expiration: 7 days. Session maximum lifetime: 12 hours; workspace inactivity sign-out: 15 minutes. Login lockout: 5 failed attempts for 15 minutes (current limiter is process-local).
+
+### 2.8.20 Schema & API additions
+
+- Added `session_version integer NOT NULL DEFAULT 1` to `public.terminal_staff` via the idempotent migration `supabase/migrations/20261220_terminal_staff_session_version.sql`; the migration requests a PostgREST schema reload and adds no RLS policies.
+- Registrar login signs the current session version. `/api/session` checks the live row and clears revoked cookies; suspending a Registrar or rotating that Registrar's OTP increments the version atomically. Deleting the roster row invalidates the session when checked.
+- Local implementation and build verification are complete; the migration must still be applied in Supabase before application deployment.
 
 ## Change & Release Workflow
 
