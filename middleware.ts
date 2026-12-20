@@ -18,9 +18,8 @@ async function sign(payload: string, secret: string) {
 
 async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; refreshed?: string; expired: boolean }> {
   const secret = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
-  const expectedPassword = process.env.TERMINAL_LOGIN_PASSWORD || '';
   const token = request.cookies.get(REGISTRAR_SESSION_COOKIE)?.value || '';
-  if (!secret || !expectedPassword || !token) return { valid: false, expired: false };
+  if (!secret || !token) return { valid: false, expired: false };
   const [payload, signature, extra] = token.split('.');
   if (!payload || !signature || extra !== undefined) return { valid: false, expired: false };
   try {
@@ -28,12 +27,12 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
     const actual = decodeBase64Url(signature);
     const expected = decodeBase64Url(expectedSignature);
     if (actual.length !== expected.length || !actual.every((byte, index) => byte === expected[index])) return { valid: false, expired: false };
-    const parsed = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload))) as { last_activity?: number };
+    const parsed = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload))) as { last_activity?: number; [key: string]: unknown };
     const lastActivity = Number(parsed.last_activity);
     const now = Date.now();
     if (!Number.isSafeInteger(lastActivity) || lastActivity > now + 30_000) return { valid: false, expired: false };
     if (now - lastActivity > REGISTRAR_SESSION_IDLE_MS) return { valid: false, expired: true };
-    const refreshedPayload = btoa(JSON.stringify({ last_activity: now })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const refreshedPayload = btoa(JSON.stringify({ ...parsed, last_activity: now })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
     return { valid: true, refreshed: `${refreshedPayload}.${await sign(refreshedPayload, secret)}`, expired: false };
   } catch { return { valid: false, expired: false }; }
 }

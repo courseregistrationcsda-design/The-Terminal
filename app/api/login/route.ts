@@ -1,54 +1,162 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHash, timingSafeEqual } from 'crypto';
-import { createRegistrarSession, REGISTRAR_SESSION_COOKIE } from '@/lib/registrarSession';
+import nodemailer from 'nodemailer';
+import { createClient } from '@supabase/supabase-js';
+import {
+  createStaffSession,
+  generateWeeklyStaffCode,
+  hashWeeklyStaffCode,
+  hasStaffSessionSigningKey,
+  STAFF_CODE_TTL_MS,
+  STAFF_SESSION_COOKIE,
+  verifyOwnerCode,
+  verifyWeeklyStaffCode,
+} from '@/lib/staffAuth';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const MAX_TRACKED_CLIENTS = 10_000;
+const OWNER = { fullName: 'Niño Jose Seriosa', email: 'courseregistration.csda@gmail.com', role: 'Owner' };
+const STAFF_CODE_NOTICE = 'If your email is on the authorized staff roster, your 7-day access code has been sent.';
 type AttemptState = { failures: number; lockedUntil: number; expiresAt: number };
 const attemptsByClient = new Map<string, AttemptState>();
 
 function clientKey(request: NextRequest) {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || request.headers.get('x-real-ip') || 'unknown-client';
+  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown-client';
+}
+
+function getAdminSupabase() {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && serviceKey ? createClient(url, serviceKey, { auth: { persistSession: false } }) : null;
+}
+
+function setSessionCookie(response: NextResponse, token: string) {
+  response.cookies.set(STAFF_SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 14,
+  });
+}
+
+function lockedOut(key: string, now: number) {
+  for (const [client, state] of attemptsByClient) if (state.expiresAt <= now) attemptsByClient.delete(client);
+  const state = attemptsByClient.get(key);
+  if (!state || state.lockedUntil <= now) return null;
+  return Math.ceil((state.lockedUntil - now) / 1000);
+}
+
+function recordFailure(key: string, now: number) {
+  const failures = (attemptsByClient.get(key)?.failures || 0) + 1;
+  const lockedUntil = failures >= MAX_ATTEMPTS ? now + LOCKOUT_MS : 0;
+  attemptsByClient.delete(key);
+  attemptsByClient.set(key, { failures: Math.min(failures, MAX_ATTEMPTS), lockedUntil, expiresAt: lockedUntil || now + LOCKOUT_MS });
+  while (attemptsByClient.size > MAX_TRACKED_CLIENTS) {
+    const oldest = attemptsByClient.keys().next().value;
+    if (oldest === undefined) break;
+    attemptsByClient.delete(oldest);
+  }
+  return lockedUntil;
+}
+
+function unauthorized(retryAfter?: number) {
+  if (retryAfter) return NextResponse.json({ error: `Too many failed attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`, retryAfter }, { status: 429, headers: { 'Retry-After': String(retryAfter) } });
+  return NextResponse.json({ error: 'Invalid email or access code.' }, { status: 401 });
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
+}
+
+async function sendStaffCode(email: string, fullName: string, code: string, expiresAt: Date) {
+  const expiration = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Manila' }).format(expiresAt);
+  const subject = 'CSDA Terminal — Weekly Terminal Access Code';
+  const text = `Hello ${fullName},\n\nYour Weekly Terminal Access Code is ${code}. It is valid until ${expiration} Philippine Time.\n\nIf you did not request this code, you can ignore this message.`;
+  const safeName = escapeHtml(fullName);
+  const html = `<div style="margin:0;background:#f8fafc;padding:32px 16px;font-family:Arial,sans-serif;color:#0f172a"><div style="max-width:520px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;background:#fff;padding:28px"><div style="font-size:12px;font-weight:700;letter-spacing:1px;color:#64748b">CORDILLERA SCHOOL OF DIGITAL ARTS</div><h1 style="margin:20px 0 8px;font-size:22px">Weekly Terminal Access Code</h1><p>Hello ${safeName},</p><div style="margin:20px 0;border-radius:12px;background:#f1f5f9;padding:18px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div><p style="font-size:14px;line-height:1.6">This code expires on <strong>${escapeHtml(expiration)} Philippine Time</strong>.</p><p style="font-size:13px;color:#64748b">If you did not request this code, you can ignore this message.</p></div></div>`;
+  const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER;
+  const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
+  if (smtpUser && smtpPass) {
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const transporter = nodemailer.createTransport({ host: (process.env.SMTP_HOST || 'smtp.gmail.com').replace(/^https?:\/\//i, ''), port: smtpPort, secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465, auth: { user: smtpUser, pass: smtpPass } });
+    await transporter.sendMail({ from: `"CSDA Terminal" <${smtpUser}>`, to: email, subject, text, html });
+    return;
+  }
+  if (process.env.RESEND_API_KEY) {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL || 'CSDA Terminal <onboarding@resend.dev>', to: [email], subject, text, html }),
+    });
+    if (!response.ok) throw new Error('Staff code email delivery failed.');
+    return;
+  }
+  throw new Error('Staff code email delivery is not configured.');
+}
+
+async function requestStaffCode(emailValue: unknown) {
+  const email = typeof emailValue === 'string' ? emailValue.trim().toLowerCase() : '';
+  try {
+    const supabase = getAdminSupabase();
+    if (supabase && email) {
+      const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
+      if (error) throw error;
+      if (staff) {
+        const code = generateWeeklyStaffCode();
+        const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
+        const { error: updateError } = await supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(String(staff.id), code), otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
+        if (updateError) throw updateError;
+        await sendStaffCode(String(staff.email), String(staff.full_name), code, expiresAt);
+      }
+    }
+  } catch (error) {
+    console.error('[login] weekly staff code request failed:', error);
+  }
+  return NextResponse.json({ ok: true, message: STAFF_CODE_NOTICE });
 }
 
 export async function POST(req: NextRequest) {
-  let password: unknown;
-  try { password = (await req.json())?.password; } catch { return NextResponse.json({ error: 'Invalid login request.' }, { status: 400 }); }
-  const expected = process.env.TERMINAL_LOGIN_PASSWORD;
-  if (!expected || typeof password !== 'string') return NextResponse.json({ error: 'Login is not configured.' }, { status: 503 });
+  let payload: { action?: unknown; mode?: unknown; email?: unknown; code?: unknown };
+  try { payload = await req.json(); } catch { return NextResponse.json({ error: 'Invalid login request.' }, { status: 400 }); }
+  if (payload?.action === 'request-code') return requestStaffCode(payload.email);
+  if (payload?.mode !== 'owner' && payload?.mode !== 'staff') return NextResponse.json({ error: 'Choose Staff Access or Owner Access.' }, { status: 400 });
+  if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
+  if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
 
   const key = clientKey(req);
   const now = Date.now();
-  // Keep this pruning + lookup + mutation synchronous so concurrent handlers in
-  // this process cannot interleave the check and increment steps.
-  for (const [client, attempt] of attemptsByClient) {
-    if (attempt.expiresAt <= now) attemptsByClient.delete(client);
-  }
-  const state = attemptsByClient.get(key);
-  if (state && state.lockedUntil > now) {
-    const retryAfter = Math.ceil((state.lockedUntil - now) / 1000);
-    return NextResponse.json({ error: `Too many failed attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`, retryAfter }, { status: 429, headers: { 'Retry-After': String(retryAfter) } });
+  const retryAfter = lockedOut(key, now);
+  if (retryAfter) return unauthorized(retryAfter);
+
+  if (payload.mode === 'owner') {
+    const expected = process.env.TERMINAL_OWNER_CODE;
+    if (!expected || !/^\d{6}$/.test(expected)) return NextResponse.json({ error: 'Owner access is not configured.' }, { status: 503 });
+    if (!verifyOwnerCode(payload.code, expected)) {
+      const lockedUntil = recordFailure(key, now);
+      return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
+    }
+    attemptsByClient.delete(key);
+    const response = NextResponse.json({ ok: true, fullName: OWNER.fullName, email: OWNER.email, role: OWNER.role });
+    setSessionCookie(response, createStaffSession(OWNER, now));
+    return response;
   }
 
-  const a = createHash('sha256').update(password).digest();
-  const b = createHash('sha256').update(expected).digest();
-  if (!timingSafeEqual(a, b)) {
-    const failures = (state?.failures || 0) + 1;
-    const lockedUntil = failures >= MAX_ATTEMPTS ? now + LOCKOUT_MS : 0;
-    attemptsByClient.delete(key);
-    attemptsByClient.set(key, { failures: Math.min(failures, MAX_ATTEMPTS), lockedUntil, expiresAt: lockedUntil || now + LOCKOUT_MS });
-    while (attemptsByClient.size > MAX_TRACKED_CLIENTS) {
-      const oldestClient = attemptsByClient.keys().next().value;
-      if (oldestClient === undefined) break;
-      attemptsByClient.delete(oldestClient);
-    }
-    if (lockedUntil) return NextResponse.json({ error: 'Too many failed attempts. Login is locked for 15 minutes.', retryAfter: Math.ceil(LOCKOUT_MS / 1000) }, { status: 429, headers: { 'Retry-After': String(Math.ceil(LOCKOUT_MS / 1000)) } });
-    return NextResponse.json({ error: `That password did not match. ${MAX_ATTEMPTS - failures} attempt(s) remaining before a 15-minute lockout.` }, { status: 401 });
+  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const supabase = getAdminSupabase();
+  if (!supabase || !email) return unauthorized();
+  const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
+  const expiresAt = staff?.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
+  const valid = !error && staff && staff.weekly_otp_hash && Number.isFinite(expiresAt) && expiresAt > now && verifyWeeklyStaffCode(String(staff.id), payload.code, String(staff.weekly_otp_hash));
+  if (!valid) {
+    const lockedUntil = recordFailure(key, now);
+    return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
+  const { error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('is_active', true);
+  if (updateError) return NextResponse.json({ error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
   attemptsByClient.delete(key);
-  const response = NextResponse.json({ ok: true });
-  response.cookies.set(REGISTRAR_SESSION_COOKIE, createRegistrarSession(), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14 });
+  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: String(staff.role) };
+  const response = NextResponse.json({ ok: true, ...identity });
+  setSessionCookie(response, createStaffSession(identity, now));
   return response;
 }
