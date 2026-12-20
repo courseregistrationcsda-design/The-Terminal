@@ -16,7 +16,7 @@ The Terminal is a private registrar and operations workspace for Cordillera Scho
 
 ## Main Architecture
 
-- `app/page.tsx` is the authenticated registrar workspace and primary navigation shell. It provides submission review, email threads, payment and vault workflows, Operations navigation, and the signed-in Profile menu.
+- `app/page.tsx` is the authenticated registrar workspace and primary navigation shell. Once `GET /api/session` verifies the `terminal_session` cookie, it renders the workspace directly; unauthorized sessions redirect to `/login`. No secondary password gate remains inside the workspace. It provides submission review, email threads, payment and vault workflows, Operations navigation, and the signed-in Profile menu.
 - `app/login/page.tsx` provides one universal code-only login card; clicking the `T.` emblem reveals its masked code field. `middleware.ts` validates the signed `terminal_session` cookie and enforces the 15-minute idle timeout.
 - `lib/staffAuth.ts` hashes weekly OTPs and signs/verifies the session identity payload. Keep session signing configuration consistent with the middleware and existing registrar session verifier.
 - `components/OperationsWorkspace.tsx` contains Operations disclosures/security architecture, backup controls, and the Owner-only Authorized Personnel manager.
