@@ -8,6 +8,8 @@ function createAuditEntry(actor: { actorName: string; actorRole: string }, actio
   return { id: crypto.randomUUID(), at: new Date().toISOString(), actorName: actor.actorName, actorRole: actor.actorRole, action, summary };
 }
 export async function GET(req: NextRequest) {
+  const auth = await verifyActiveSession(req);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 }); const table = req.nextUrl.searchParams.get('table') || 'submissions'; const app = req.nextUrl.searchParams.get('app');
  if (!['submissions','banners','terminal_settings'].includes(table)) return NextResponse.json({error:'Invalid table'}, {status:400});
  let query = supabase.from(table).select('*').order('created_at',{ascending:false}); if (table==='submissions' && app && app!=='all') query=query.eq('app_id',app);

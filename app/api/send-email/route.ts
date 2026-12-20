@@ -87,64 +87,71 @@ export async function POST(request: NextRequest) {
     const { data: latest } = await supabase.from('submission_emails').select('message_id,sender_email,recipient_email').eq('submission_id', submissionId).order('sent_at', { ascending: false }).limit(1).maybeSingle();
     if (latest?.message_id) { targetInReplyTo = normalizeMessageId(latest.message_id); storedTargetMessageId = latest.message_id; }
   }
-  const storeOutbound = async (senderEmail: string, messageId: string | null): Promise<{ threadError?: unknown; auditError?: unknown }> => {
+  const storeOutbound = async (senderEmail: string, messageId: string | null): Promise<{ threadError?: unknown; auditError?: unknown; auditEntryId?: string }> => {
     if (!submissionId) return {};
     const sentAt = new Date().toISOString();
     const auditEntry = { id: crypto.randomUUID(), at: sentAt, actorName: session.fullName, actorRole: session.role, action: 'email', summary: `Sent email reply: "${subject}"` };
-    const { error } = await supabase.from('submission_emails').insert({
-      submission_id: submissionId,
-      direction: 'outbound',
-      sender_email: senderEmail,
-      recipient_email: to,
-      subject,
-      body: storedBody,
-      message_id: messageId,
-      sent_at: sentAt,
-      audit_entry_id: auditEntry.id,
-      audit_actor_name: session.fullName,
+    let auditError: unknown = null;
+    try {
+      const result = await supabase.rpc('update_submission_with_audit', {
+        p_submission_id: submissionId, p_values: {}, p_audit_entries: [auditEntry],
+        p_actor_label: `${session.fullName} · ${session.role}`,
+      });
+      auditError = result.error;
+    } catch (error) { auditError = error; }
+    const { error: threadError } = await supabase.from('submission_emails').insert({
+      submission_id: submissionId, direction: 'outbound', sender_email: senderEmail,
+      recipient_email: to, subject, body: storedBody, message_id: messageId, sent_at: sentAt,
+      audit_entry_id: auditEntry.id, audit_actor_name: session.fullName,
       audit_actor_role: session.role,
-      audit_completed_at: null,
+      audit_completed_at: auditError ? null : new Date().toISOString(),
     });
-    if (error) return { threadError: error };
-    const { error: auditError } = await supabase.rpc('update_submission_with_audit', {
-      p_submission_id: submissionId,
-      p_values: {},
-      p_audit_entries: [auditEntry],
-      p_actor_label: `${session.fullName} · ${session.role}`,
-    });
-    if (auditError) return { auditError };
-    const { error: completionError } = await supabase.from('submission_emails').update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', auditEntry.id);
-    if (completionError) console.error('Audit event was appended, but its completion marker could not be saved:', completionError);
-    return {};
+    return { ...(threadError ? { threadError } : {}), ...(auditError ? { auditError } : {}), auditEntryId: auditEntry.id };
   };
 
   const reconcilePendingEmailAudit = async (targetSubmissionId: string) => {
-    const [{ data: pending }, { data: submission }] = await Promise.all([
-      supabase.from('submission_emails').select('audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
-        .eq('submission_id', targetSubmissionId).eq('direction', 'outbound').not('audit_entry_id', 'is', null).is('audit_completed_at', null),
-      supabase.from('submissions').select('audit_log,last_updated_by').eq('id', targetSubmissionId).maybeSingle(),
-    ]);
-    const savedIds = new Set((Array.isArray(submission?.audit_log) ? submission.audit_log : []).map((entry: any) => entry?.id));
+    const { data: pending, error: queryError } = await supabase.from('submission_emails')
+      .select('audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
+      .eq('submission_id', targetSubmissionId).eq('direction', 'outbound')
+      .not('audit_entry_id', 'is', null).is('audit_completed_at', null)
+      .order('sent_at', { ascending: true }).limit(10);
+    if (queryError) throw queryError;
     for (const message of pending || []) {
       if (!message.audit_entry_id) continue;
-      if (savedIds.has(message.audit_entry_id)) {
-        await supabase.from('submission_emails').update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
-        continue;
-      }
       const name = message.audit_actor_name || 'Unknown staff';
       const role = message.audit_actor_role || 'Unknown role';
       const event = { id: message.audit_entry_id, at: message.sent_at, actorName: name, actorRole: role, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 250)}"` };
       const { error } = await supabase.rpc('update_submission_with_audit', {
-        p_submission_id: targetSubmissionId,
-        p_values: {},
-        p_audit_entries: [event],
+        p_submission_id: targetSubmissionId, p_values: {}, p_audit_entries: [event],
         p_actor_label: `${name} · ${role}`,
       });
       if (error) throw error;
-      const { error: completionError } = await supabase.from('submission_emails').update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
+      const { error: completionError } = await supabase.from('submission_emails')
+        .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
       if (completionError) throw completionError;
-      savedIds.add(message.audit_entry_id);
     }
+  };
+
+  const settleEmailAudit = async (storage: { threadError?: unknown; auditError?: unknown; auditEntryId?: string }) => {
+    let reconciliationWarning = '';
+    try { await reconcilePendingEmailAudit(submissionId); }
+    catch (error) {
+      console.error('Pending email audit reconciliation failed:', error);
+      reconciliationWarning = 'Email delivered; audit reconciliation remains pending.';
+    }
+    if (storage.auditError && !storage.threadError && storage.auditEntryId) {
+      try {
+        const { data: marker, error } = await supabase.from('submission_emails').select('audit_completed_at')
+          .eq('audit_entry_id', storage.auditEntryId).maybeSingle();
+        if (error) console.error('Unable to confirm email audit reconciliation:', error);
+        if (!error && marker?.audit_completed_at) storage.auditError = undefined;
+      } catch (error) { console.error('Unable to confirm email audit reconciliation:', error); }
+    }
+    return storage.auditError
+      ? 'Email delivered, but audit log update failed.'
+      : storage.threadError
+        ? 'Email delivered, but its conversation record could not be saved.'
+        : reconciliationWarning;
   };
 
   if (!rootSubject) {
@@ -192,6 +199,7 @@ export async function POST(request: NextRequest) {
     const chain = [...allSuppliedReferences, targetInReplyTo].filter((id, index, list) => list.indexOf(id) === index);
     targetReferences = chain.join(' ');
   }
+  if (!submissionId) return NextResponse.json({ ok: false, error: 'A submission is required to record this outbound reply.' }, { status: 400 });
   if (!EMAIL_PATTERN.test(to)) {
     return NextResponse.json({ ok: false, error: 'A valid recipient email address is required.' }, { status: 400 });
   }
@@ -202,7 +210,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Subject must be 250 characters or fewer and cannot contain line breaks.' }, { status: 400 });
   }
 
-  if (submissionId) { try { await reconcilePendingEmailAudit(submissionId); } catch (error) { console.error('Pending email audit reconciliation failed:', error); } }
 
   const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
@@ -236,7 +243,8 @@ export async function POST(request: NextRequest) {
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
-      return NextResponse.json({ ok: true, ...(storage.auditError ? { warning: 'Email delivered, but audit log update failed.' } : storage.threadError ? { warning: 'Email delivered, but its conversation record could not be saved.' } : {}), messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
+      const warning = await settleEmailAudit(storage);
+      return NextResponse.json({ ok: true, ...(warning ? { warning } : {}), messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
     } catch (error) {
       console.error('Registrar SMTP delivery failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to send email through the configured SMTP account.' }, { status: 502 });
@@ -273,7 +281,8 @@ export async function POST(request: NextRequest) {
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
-      return NextResponse.json({ ok: true, ...(storage.auditError ? { warning: 'Email delivered, but audit log update failed.' } : storage.threadError ? { warning: 'Email delivered, but its conversation record could not be saved.' } : {}), messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
+      const warning = await settleEmailAudit(storage);
+      return NextResponse.json({ ok: true, ...(warning ? { warning } : {}), messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
     } catch (error) {
       console.error('Registrar Resend request failed:', error);
       return NextResponse.json({ ok: false, error: 'Unable to reach the configured email sender.' }, { status: 502 });
