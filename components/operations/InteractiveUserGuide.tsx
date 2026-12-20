@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 
 type GuideStep = { title: string; description: string; visual: 'login' | 'alerts' | 'status' | 'thread' | 'settings' | 'pipeline' | 'verify' | 'roster' | 'mail' | 'backup' };
 type GuideTab = { id: string; label: string; steps: GuideStep[] };
@@ -57,6 +57,7 @@ export default function InteractiveUserGuide() {
   const [expanded, setExpanded] = useState(false);
   const [activeTabIndex, setActiveTabIndex] = useState(0);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const activeTab = GUIDE_TABS[activeTabIndex];
   const activeStep = activeTab.steps[activeStepIndex];
 
@@ -77,7 +78,18 @@ export default function InteractiveUserGuide() {
     setExpanded(true);
   }
 
+  function handleTopicKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const nextIndex = (activeTabIndex + direction + GUIDE_TABS.length) % GUIDE_TABS.length;
+    setTab(nextIndex);
+    tabButtonRefs.current[nextIndex]?.focus();
+  }
+
   function handleGuideKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.target instanceof HTMLElement && event.target.closest('[role="tablist"]')) return;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       setActiveStepIndex(current => Math.max(0, current - 1));
@@ -95,7 +107,7 @@ export default function InteractiveUserGuide() {
         <button type="button" onClick={toggleGuide} aria-expanded={expanded} className="min-h-11 shrink-0 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]">{expanded ? 'Collapse Guide' : 'Open Guide'}</button>
       </header>
       {expanded && <div className="mt-4" onKeyDown={handleGuideKeyDown}>
-        <div role="tablist" aria-label="Guide topics" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">{GUIDE_TABS.map((tab, index) => <button key={tab.id} id={`guide-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTabIndex === index} aria-controls="guide-panel" onClick={() => setTab(index)} className={`min-h-11 flex-1 rounded-lg border px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] ${activeTabIndex === index ? 'border-[var(--brand-primary)] bg-slate-50 text-[var(--brand-primary)]' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{tab.label}</button>)}</div>
+        <div role="tablist" aria-label="Guide topics" onKeyDown={handleTopicKeyDown} className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">{GUIDE_TABS.map((tab, index) => <button key={tab.id} ref={element => { tabButtonRefs.current[index] = element; }} id={`guide-tab-${tab.id}`} type="button" role="tab" tabIndex={activeTabIndex === index ? 0 : -1} aria-selected={activeTabIndex === index} aria-controls="guide-panel" onClick={() => setTab(index)} className={`min-h-11 flex-1 rounded-lg border px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] ${activeTabIndex === index ? 'border-[var(--brand-primary)] bg-slate-50 text-[var(--brand-primary)]' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{tab.label}</button>)}</div>
         <div id="guide-panel" role="tabpanel" aria-labelledby={`guide-tab-${activeTab.id}`} className="mt-4 grid min-w-0 grid-cols-[45fr_55fr] items-stretch gap-5">
           <section className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4" aria-label={`${activeTab.label} steps`}>
             <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Step {activeStepIndex + 1} of {activeTab.steps.length}</span><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">{activeTab.steps.length} steps</span></div>

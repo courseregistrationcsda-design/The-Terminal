@@ -13,13 +13,26 @@ export type PhilippineMobileContact = {
   viberHref: string;
 };
 
+export const CSDA_SECURITY_BANK_DETAILS = [
+  'Bank: Security Bank Corporation',
+  'Account name: Cordillera School of Digital Arts, Inc.',
+  'Account number: 0000007820893',
+].join('\n');
+
+export function sanitizeTemplateField(value: string, maxLength: number) {
+  return value.replace(/[\r\n\t\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
 function greetingName(applicantName: string) {
-  return applicantName.trim().split(/\s+/)[0] || 'Applicant';
+  const firstName = sanitizeTemplateField(applicantName, 120).split(/\s+/)[0];
+  return firstName || 'Applicant';
 }
 
 function applicationContext(courseName: string, referenceId: string) {
-  const course = courseName.trim() || 'your selected CSDA program';
-  const reference = referenceId.trim() ? `Reference ${referenceId.trim()}` : 'your application';
+  const safeCourse = sanitizeTemplateField(courseName, 160);
+  const safeReferenceId = sanitizeTemplateField(referenceId, 100);
+  const course = safeCourse || 'your selected CSDA program';
+  const reference = safeReferenceId ? `Reference ${safeReferenceId}` : 'your application';
   return { course, reference };
 }
 
@@ -30,7 +43,7 @@ export const TRIAGE_REPLY_TEMPLATES: TriageReplyTemplate[] = [
     createMessage: (applicantName, courseName, referenceId) => {
       const name = greetingName(applicantName);
       const { course, reference } = applicationContext(courseName, referenceId);
-      return `Hello ${name},\n\nFor your ${course} enrollment (${reference}), you may deposit your tuition to the CSDA Security Bank account:\n\nAccount name: Cordillera School of Digital Arts, Inc.\nAccount number: 0000007820893\n\nAfter depositing, please reply to this same email thread with a clear photo of your deposit slip so our registrar can verify your payment.\n\nBest regards,\nCSDA Registrar Team`;
+      return `Hello ${name},\n\nFor your ${course} enrollment (${reference}), you may deposit your tuition using these CSDA details:\n\n${CSDA_SECURITY_BANK_DETAILS}\n\nAfter depositing, please reply to this same email thread with a clear photo of your deposit slip so our registrar can verify your payment.\n\nBest regards,\nCSDA Registrar Team`;
     },
   },
   {
