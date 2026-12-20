@@ -152,6 +152,16 @@ export async function POST(req: NextRequest) {
   try { payload = await req.json(); } catch { return NextResponse.json({ error: 'Invalid login request.' }, { status: 400 }); }
   if (payload?.action === 'request-code') return requestStaffCode(payload.email, req);
   if (payload?.mode !== 'owner' && payload?.mode !== 'staff') return NextResponse.json({ error: 'Choose Staff Access or Owner Access.' }, { status: 400 });
+  if (payload.mode === 'owner') {
+    const expected = process.env.TERMINAL_OWNER_CODE;
+    if (!expected?.trim()) return NextResponse.json({ error: 'Owner access code is not configured on the server.' }, { status: 500 });
+    if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
+    if (!verifyOwnerCode(payload.code, expected)) return NextResponse.json({ error: 'Invalid email or access code.' }, { status: 401 });
+    if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
+    const response = NextResponse.json({ ok: true });
+    setSessionCookie(response, createStaffSession(OWNER, Date.now()));
+    return response;
+  }
   if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
   if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
 
@@ -159,19 +169,6 @@ export async function POST(req: NextRequest) {
   const now = Date.now();
   const retryAfter = lockedOut(key, now);
   if (retryAfter) return unauthorized(retryAfter);
-
-  if (payload.mode === 'owner') {
-    const expected = process.env.TERMINAL_OWNER_CODE;
-    if (!expected || !/^\d{6}$/.test(expected)) return NextResponse.json({ error: 'Owner access is not configured.' }, { status: 503 });
-    if (!verifyOwnerCode(payload.code, expected)) {
-      const lockedUntil = recordFailure(key, now);
-      return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
-    }
-    attemptsByClient.delete(key);
-    const response = NextResponse.json({ ok: true, fullName: OWNER.fullName, email: OWNER.email, role: OWNER.role });
-    setSessionCookie(response, createStaffSession(OWNER, now));
-    return response;
-  }
 
   const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
   const supabase = getAdminSupabase();

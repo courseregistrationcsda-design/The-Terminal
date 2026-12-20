@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 
 type LoginMode = 'staff' | 'owner';
 const SESSION_AUTH_KEY = 'terminal_session_auth';
@@ -12,7 +11,6 @@ const SESSION_REVOCATION_KEY = 'terminal_session_revoked';
 const SESSION_LOCK_MESSAGE = 'Session locked after 15 minutes of inactivity. Enter your access code to continue.';
 
 export default function Login() {
-  const router = useRouter();
   const [mode, setMode] = useState<LoginMode>('staff');
   const [email, setEmail] = useState('');
   const [staffCode, setStaffCode] = useState('');
@@ -76,8 +74,9 @@ export default function Login() {
     setSuccess('');
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 15_000);
+      const timeout = window.setTimeout(() => controller.abort(), 8_000);
       let response: Response;
+      let result: { error?: string; retryAfter?: number; message?: string };
       try {
         response = await fetch('/api/login', {
           method: 'POST',
@@ -85,10 +84,10 @@ export default function Login() {
           body: JSON.stringify(mode === 'staff' ? { mode, email, code: staffCode } : { mode, code: ownerCode }),
           signal: controller.signal,
         });
+        result = await response.json().catch(() => ({}));
       } finally {
         window.clearTimeout(timeout);
       }
-      const result = await response.json().catch(() => ({}));
       if (response.status === 429) setLockoutSeconds(Math.max(0, Number(result.retryAfter) || Number(response.headers.get('Retry-After')) || 0));
       if (!response.ok) throw new Error(result.error || 'Unable to sign in.');
       try {
@@ -100,12 +99,13 @@ export default function Login() {
       } catch { /* The signed HttpOnly server session remains authoritative. */ }
       setStaffCode('');
       setOwnerCode('');
-      router.push('/');
-      router.refresh();
+      window.location.assign('/');
     } catch (caught) {
       setError(caught instanceof DOMException && caught.name === 'AbortError'
-        ? 'Sign-in request timed out. Check your connection and try again.'
-        : caught instanceof Error ? caught.message : 'Unable to sign in.');
+        ? 'Login request timed out. Please try again.'
+        : caught instanceof TypeError
+          ? 'Login request failed. Please check your connection and try again.'
+          : caught instanceof Error ? caught.message : 'Unable to sign in.');
       setBusy(false);
     }
   }
