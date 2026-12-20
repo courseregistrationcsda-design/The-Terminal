@@ -19,6 +19,22 @@ const OWNER = { fullName: 'Niño Jose Seriosa', email: 'courseregistration.csda@
 const STAFF_CODE_NOTICE = 'If your email is on the authorized staff roster, your 7-day access code has been sent.';
 type AttemptState = { failures: number; lockedUntil: number; expiresAt: number };
 const attemptsByClient = new Map<string, AttemptState>();
+const staffCodeQueues = new Map<string, Promise<void>>();
+const codeRequests = new Map<string, number>();
+const CODE_REQUEST_INTERVAL_MS = 60_000;
+
+async function serializeStaffCodeRequest<T>(email: string, task: () => Promise<T>): Promise<T> {
+  const previous = staffCodeQueues.get(email) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  staffCodeQueues.set(email, current);
+  await previous.catch(() => {});
+  try { return await task(); }
+  finally {
+    release();
+    if (staffCodeQueues.get(email) === current) staffCodeQueues.delete(email);
+  }
+}
 
 function clientKey(request: NextRequest) {
   return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown-client';
@@ -79,13 +95,14 @@ async function sendStaffCode(email: string, fullName: string, code: string, expi
   const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
   if (smtpUser && smtpPass) {
     const smtpPort = Number(process.env.SMTP_PORT || 465);
-    const transporter = nodemailer.createTransport({ host: (process.env.SMTP_HOST || 'smtp.gmail.com').replace(/^https?:\/\//i, ''), port: smtpPort, secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465, auth: { user: smtpUser, pass: smtpPass } });
+    const transporter = nodemailer.createTransport({ host: (process.env.SMTP_HOST || 'smtp.gmail.com').replace(/^https?:\/\//i, ''), port: smtpPort, secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465, auth: { user: smtpUser, pass: smtpPass }, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
     await transporter.sendMail({ from: `"CSDA Terminal" <${smtpUser}>`, to: email, subject, text, html });
     return;
   }
   if (process.env.RESEND_API_KEY) {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL || 'CSDA Terminal <onboarding@resend.dev>', to: [email], subject, text, html }),
     });
@@ -95,20 +112,34 @@ async function sendStaffCode(email: string, fullName: string, code: string, expi
   throw new Error('Staff code email delivery is not configured.');
 }
 
-async function requestStaffCode(emailValue: unknown) {
+async function requestStaffCode(emailValue: unknown, request: NextRequest) {
   const email = typeof emailValue === 'string' ? emailValue.trim().toLowerCase() : '';
   try {
     const supabase = getAdminSupabase();
     if (supabase && email) {
-      const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
-      if (error) throw error;
-      if (staff) {
+      const now = Date.now();
+      for (const [key, at] of codeRequests) if (now - at >= CODE_REQUEST_INTERVAL_MS) codeRequests.delete(key);
+      const client = clientKey(request);
+      const requestKey = `${client}:${email}`;
+      if (codeRequests.has(requestKey)) return NextResponse.json({ ok: true, message: STAFF_CODE_NOTICE });
+      codeRequests.set(requestKey, now);
+      await serializeStaffCodeRequest(email, async () => {
+        const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
+        if (error) throw error;
+        if (!staff) return;
+        const currentExpiry = staff.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
+        if (staff.weekly_otp_hash && Number.isFinite(currentExpiry) && currentExpiry > Date.now()) return;
         const code = generateWeeklyStaffCode();
+        const otpHash = hashWeeklyStaffCode(String(staff.id), code);
         const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
-        const { error: updateError } = await supabase.from('terminal_staff').update({ weekly_otp_hash: hashWeeklyStaffCode(String(staff.id), code), otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
-        if (updateError) throw updateError;
+        let updateQuery = supabase.from('terminal_staff').update({ weekly_otp_hash: otpHash, otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
+        updateQuery = staff.weekly_otp_hash == null ? updateQuery.is('weekly_otp_hash', null) : updateQuery.eq('weekly_otp_hash', staff.weekly_otp_hash);
+        updateQuery = staff.otp_expires_at == null ? updateQuery.is('otp_expires_at', null) : updateQuery.eq('otp_expires_at', staff.otp_expires_at);
+        const { data: updated, error: updateError } = await updateQuery.select('id,weekly_otp_hash,otp_expires_at').maybeSingle();
+        if (!updateError && !updated) throw new Error('Weekly code changed during issuance; retry the request.');
+        if (updateError || !updated || updated.weekly_otp_hash !== otpHash || new Date(updated.otp_expires_at).getTime() !== expiresAt.getTime()) throw updateError || new Error('Weekly code update did not return the issued code.');
         await sendStaffCode(String(staff.email), String(staff.full_name), code, expiresAt);
-      }
+      });
     }
   } catch (error) {
     console.error('[login] weekly staff code request failed:', error);
@@ -119,7 +150,7 @@ async function requestStaffCode(emailValue: unknown) {
 export async function POST(req: NextRequest) {
   let payload: { action?: unknown; mode?: unknown; email?: unknown; code?: unknown };
   try { payload = await req.json(); } catch { return NextResponse.json({ error: 'Invalid login request.' }, { status: 400 }); }
-  if (payload?.action === 'request-code') return requestStaffCode(payload.email);
+  if (payload?.action === 'request-code') return requestStaffCode(payload.email, req);
   if (payload?.mode !== 'owner' && payload?.mode !== 'staff') return NextResponse.json({ error: 'Choose Staff Access or Owner Access.' }, { status: 400 });
   if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
   if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
@@ -152,8 +183,9 @@ export async function POST(req: NextRequest) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
-  const { error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('is_active', true);
+  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('is_active', true).select('id').maybeSingle();
   if (updateError) return NextResponse.json({ error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
+  if (!activeStaff) return NextResponse.json({ error: 'Staff access is no longer active.' }, { status: 403 });
   attemptsByClient.delete(key);
   const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: String(staff.role) };
   const response = NextResponse.json({ ok: true, ...identity });
