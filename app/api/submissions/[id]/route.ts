@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { verifyActiveSession } from '@/lib/staffAuth';
 
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const auth = await verifyActiveSession(request);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const { id } = await context.params;
   if (!id) return NextResponse.json({ error: 'Submission id is required.' }, { status: 400 });

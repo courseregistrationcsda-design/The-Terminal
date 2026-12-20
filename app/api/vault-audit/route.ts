@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { hasActiveVaultProof } from '@/lib/vaultProof';
+import { verifyActiveSession } from '@/lib/staffAuth';
 import sharp from 'sharp';
 
 export const runtime = 'nodejs';
@@ -32,6 +33,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await verifyActiveSession(request);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const contentType = request.headers.get('content-type')?.toLowerCase() || '';
   if (contentType.includes('application/json')) {
@@ -54,7 +57,9 @@ export async function POST(request: NextRequest) {
     const { data: submission, error: readError } = await supabase.from('submissions').select('registrar_notes').eq('id', submission_id).maybeSingle();
     if (readError) return responseError('Access was logged, but the security note could not be loaded.', 500);
     const existingNotes = typeof submission?.registrar_notes === 'string' ? submission.registrar_notes.trim() : '';
-    const { error: noteError } = await supabase.from('submissions').update({ registrar_notes: existingNotes ? `${existingNotes}\n${auditLine}` : auditLine }).eq('id', submission_id);
+    const nextNotes = existingNotes ? `${existingNotes}\n${auditLine}` : auditLine;
+    const auditEntry = { id: crypto.randomUUID(), at: accessed_at, actorName: auth.session.fullName, actorRole: auth.session.role, action: 'note', summary: 'Registrar Note updated with verified vault access activity' };
+    const { error: noteError } = await supabase.rpc('update_submission_with_audit', { p_submission_id: submission_id, p_values: { registrar_notes: nextNotes }, p_audit_entries: [auditEntry], p_actor_label: `${auth.session.fullName} · ${auth.session.role}` });
     if (noteError) return responseError('Access was logged, but the security note could not be saved.', 500);
     return NextResponse.json({ audit: insertedRow }, { status: 201 });
   }
@@ -111,9 +116,9 @@ export async function POST(request: NextRequest) {
     .select('registrar_notes').eq('id', submission_id).maybeSingle();
   if (readError) return responseError('Access was logged, but the security note could not be loaded.', 500);
   const existingNotes = typeof submission?.registrar_notes === 'string' ? submission.registrar_notes.trim() : '';
-  const { error: noteError } = await supabase.from('submissions').update({
-    registrar_notes: existingNotes ? `${existingNotes}\n${auditLine}` : auditLine,
-  }).eq('id', submission_id);
+  const nextNotes = existingNotes ? `${existingNotes}\n${auditLine}` : auditLine;
+  const auditEntry = { id: crypto.randomUUID(), at: accessed_at, actorName: auth.session.fullName, actorRole: auth.session.role, action: 'note', summary: 'Registrar Note updated with verified vault access activity' };
+  const { error: noteError } = await supabase.rpc('update_submission_with_audit', { p_submission_id: submission_id, p_values: { registrar_notes: nextNotes }, p_audit_entries: [auditEntry], p_actor_label: `${auth.session.fullName} · ${auth.session.role}` });
   if (noteError) return responseError('Access was logged, but the security note could not be saved.', 500);
   return NextResponse.json({ audit: insertedRow }, { status: 201 });
 }

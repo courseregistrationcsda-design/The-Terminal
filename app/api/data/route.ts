@@ -2,13 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { hasActiveVaultProof } from '@/lib/vaultProof';
-import { STAFF_SESSION_COOKIE, verifyStaffSession } from '@/lib/staffAuth';
+import { verifyActiveSession } from '@/lib/staffAuth';
 export const dynamic = 'force-dynamic';
-function verifiedActor(req: NextRequest) {
-  const token = req.cookies.get(STAFF_SESSION_COOKIE)?.value || '';
-  const session = verifyStaffSession(token);
-  return session ? { actorName: session.fullName, actorRole: session.role } : null;
-}
 function createAuditEntry(actor: { actorName: string; actorRole: string }, action: string, summary: string) {
   return { id: crypto.randomUUID(), at: new Date().toISOString(), actorName: actor.actorName, actorRole: actor.actorRole, action, summary };
 }
@@ -26,8 +21,9 @@ export async function GET(req: NextRequest) {
  }
 }
 export async function PATCH(req:NextRequest){
-  const actor = verifiedActor(req);
-  if (!actor) return NextResponse.json({ error: 'Unauthorized — verified staff session required.' }, { status: 401 });
+  const auth = await verifyActiveSession(req);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
+  const actor = { actorName: auth.session.fullName, actorRole: auth.session.role };
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const body=await req.json().catch(()=>null);
   if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({error:'Invalid request body.'},{status:400});
@@ -46,24 +42,42 @@ export async function PATCH(req:NextRequest){
   if (table === 'submissions') {
     if (!id) return NextResponse.json({ error: 'Submission id is required.' }, { status: 400 });
     if ('audit_log' in values || 'last_updated_by' in values || 'id' in values) return NextResponse.json({ error: 'Audit fields cannot be supplied by the client.' }, { status: 400 });
-    const { data: existing, error: readError } = await supabase.from('submissions').select('status,registrar_notes').eq('id', id).maybeSingle();
-    if (readError || !existing) return NextResponse.json({ error: readError?.message || 'Submission not found.' }, { status: readError ? 500 : 404 });
-    const entries = [];
-    if (typeof values.status === 'string' && values.status !== existing.status) entries.push(createAuditEntry(actor, 'status', `Status changed: ${String(existing.status || 'New')} → ${values.status}`));
-    if (typeof values.registrar_notes === 'string' && values.registrar_notes !== existing.registrar_notes) entries.push(createAuditEntry(actor, 'note', 'Registrar Note updated'));
-    const actorLabel = `${actor.actorName} · ${actor.actorRole}`;
-    const { data, error } = await supabase.rpc('update_submission_with_audit', {
-      p_submission_id: id,
-      p_values: values,
-      p_audit_entries: entries,
-      p_actor_label: actorLabel,
-    });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json(data);
+    if ('status' in values && (typeof values.status !== 'string' || !['New', 'Called', 'Confirmed', 'Archived'].includes(values.status))) {
+      return NextResponse.json({ error: 'Invalid submission status.' }, { status: 400 });
+    }
+    if ('registrar_notes' in values && values.registrar_notes !== null && typeof values.registrar_notes !== 'string') {
+      return NextResponse.json({ error: 'Registrar Notes must be text or null.' }, { status: 400 });
+    }
+    const verificationNote=typeof values.registrar_notes==='string'&&/\b(?:CALL VERIFIED|PROMO APPROVED|PROMO REVERTED|SEAT LOCKED):/i.test(values.registrar_notes);
+    const verificationStatus=typeof values.status==='string'&&['Called','Confirmed'].includes(values.status);
+    const payload=values.raw_payload&&typeof values.raw_payload==='object'?values.raw_payload as Record<string,unknown>:null;
+    const promoVerification=Boolean(payload&&['approved','reverted','verified'].includes(String(payload.promo_status||'').toLowerCase()));
+    if(verificationNote||verificationStatus||promoVerification){
+      const proof={registrar_name,selfie_path,selfie_url};
+      if(!await hasActiveVaultProof(String(id),proof))return NextResponse.json({error:'A valid active registrar selfie verification is required for this enrollment update.'},{status:403});
+    }
+    const events = [];
+    if ('status' in values) events.push(createAuditEntry(actor, 'status', ''));
+    if ('registrar_notes' in values) events.push(createAuditEntry(actor, 'note', ''));
+    if (events.length) {
+      const { data, error } = await supabase.rpc('update_submission_with_audit', {
+        p_submission_id: id,
+        p_values: values,
+        p_audit_entries: events,
+        p_actor_label: `${actor.actorName} · ${actor.actorRole}`,
+      });
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      if (!data?.length) return NextResponse.json({ error: 'Submission not found.' }, { status: 404 });
+      return NextResponse.json(data);
+    }
   }
   let q:any=supabase.from(table).update(values); if(id)q=q.eq('id',id); const {data,error}=await q.select(); if(error)return NextResponse.json({error:error.message},{status:500}); return NextResponse.json(data);
 }
 export async function POST(req:NextRequest){
+  const auth = await verifyActiveSession(req);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const body=await req.json(); const table=body.table; if(!['banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400}); const {table:_,...values}=body; const {data,error}=await supabase.from(table).insert(values).select(); if(error)return NextResponse.json({error:error.message},{status:500});return NextResponse.json(data);}
 export async function DELETE(req:NextRequest){
+  const auth = await verifyActiveSession(req);
+  if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const id=req.nextUrl.searchParams.get('id');const {error}=await supabase.from('banners').delete().eq('id',id);return NextResponse.json({ok:!error,error:error?.message});}

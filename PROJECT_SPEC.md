@@ -78,8 +78,8 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 
 ### 2.8.21 Schema & API additions
 
-- Added idempotent `public.submissions.last_updated_by text` and `audit_log jsonb NOT NULL DEFAULT '[]'::jsonb` columns via `supabase/migrations/20261220_submission_audit_trail.sql`; the migration notifies PostgREST to reload its schema cache.
-- Submission status and Registrar Note mutations require a verified `terminal_session` cookie. The server derives staff identity from the signed session, appends structured timestamped entries, and updates `last_updated_by`; client-provided audit fields are rejected. Sent outbound email replies are recorded in the same audit trail.
+- Added idempotent `public.submissions.last_updated_by text` and `audit_log jsonb NOT NULL DEFAULT '[]'::jsonb` columns via `supabase/migrations/20261220_submission_audit_trail.sql`; the migration notifies PostgREST to reload its schema cache. Follow-up migration `20261221_submission_audit_trail_atomicity.sql` makes event appends serialized/deduplicated, retains the newest 200 entries, and persists email audit retry metadata on outbound thread rows.
+- Submission status and Registrar Note mutations require a verified, active `terminal_session` cookie. The server rechecks staff activation and `session_version`, derives identity from the signed session, appends structured timestamped entries, and updates `last_updated_by`; client-provided audit fields are rejected. Sent outbound email replies are recorded and pending audit events are reconciled on subsequent sends.
 - The submission detail panel shows last-handler attribution and a compact chronological audit history formatted in Asia/Manila time.
 
 ### 2.8.20 Schema & API additions
