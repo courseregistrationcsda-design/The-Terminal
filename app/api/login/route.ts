@@ -159,7 +159,9 @@ async function requestStaffCode(emailValue: unknown, request: NextRequest) {
         if (!staff) return;
         const currentExpiry = staff.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
         if (staff.weekly_otp_hash && Number.isFinite(currentExpiry) && currentExpiry > Date.now()) return;
-        const code = generateWeeklyStaffCode();
+        const { data: activeRows, error: activeRowsError } = await supabase.from('terminal_staff').select('id,weekly_otp_hash').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date().toISOString());
+        if (activeRowsError) throw activeRowsError;
+        const code = generateWeeklyStaffCode(candidate => (activeRows || []).some(row => row.weekly_otp_hash && verifyWeeklyStaffCode(String(row.id), candidate, String(row.weekly_otp_hash))));
         const otpHash = hashWeeklyStaffCode(String(staff.id), code);
         const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
         let updateQuery = supabase.from('terminal_staff').update({ weekly_otp_hash: otpHash, otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
@@ -178,46 +180,56 @@ async function requestStaffCode(emailValue: unknown, request: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  let payload: { action?: unknown; mode?: unknown; email?: unknown; code?: unknown };
+  let payload: { action?: unknown; mode?: unknown; email?: unknown; code?: unknown; password?: unknown };
   try { payload = await req.json(); } catch { return NextResponse.json({ error: 'Invalid login request.' }, { status: 400 }); }
   if (payload?.action === 'request-code') return requestStaffCode(payload.email, req);
-  if (payload?.mode !== 'owner' && payload?.mode !== 'staff') return NextResponse.json({ error: 'Choose Staff Access or Owner Access.' }, { status: 400 });
-  if (payload.mode === 'owner') {
-    const expected = process.env.TERMINAL_OWNER_CODE;
-    if (!expected?.trim()) return NextResponse.json({ ok: false, error: 'Owner access code is not configured on the server.' }, { status: 500 });
-    if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
-    if (!/^\d{6}$/.test(expected)) return NextResponse.json({ error: 'Owner access code is not configured on the server.' }, { status: 500 });
-    if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
-    const ownerCodeMatches = verifyOwnerCode(payload.code, expected);
-    const ownerClientKey = clientKey(req);
-    const ownerNow = Date.now();
-    if (!ownerCodeMatches) {
-      const retryAfter = lockedOut(ownerClientKey, ownerNow);
-      if (retryAfter) return unauthorized(retryAfter);
-      const lockedUntil = recordFailure(ownerClientKey, ownerNow);
-      return lockedUntil ? unauthorized(Math.ceil((lockedUntil - ownerNow) / 1000)) : unauthorized();
-    }
-    attemptsByClient.delete(ownerClientKey);
-    const response = NextResponse.json({ ok: true });
-    setSessionCookie(response, createStaffSession(OWNER, Date.now()));
-    return response;
-  }
-  if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
-  if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
+  if (payload?.password !== undefined && payload?.code === undefined) return NextResponse.json({ ok: false, error: 'Password-only login requests are not supported.' }, { status: 400 });
+  if (!hasStaffSessionSigningKey()) return NextResponse.json({ ok: false, error: 'Session signing is not configured.' }, { status: 503 });
 
+  const code = typeof payload?.code === 'string' ? payload.code : '';
+  const ownerCode = process.env.TERMINAL_OWNER_CODE || '';
+  const ownerCodeConfigured = /^\d{6}$/.test(ownerCode);
+  const ownerCodeMatches = ownerCodeConfigured && verifyOwnerCode(code, ownerCode);
   const key = clientKey(req);
   const now = Date.now();
+
+  if (ownerCodeMatches) {
+    const supabase = getAdminSupabase();
+    if (!supabase) return NextResponse.json({ ok: false, error: 'Unable to verify Owner access safely right now.' }, { status: 503 });
+    const { data: activeRegistrars, error: registrarCheckError } = await supabase.from('terminal_staff').select('id,weekly_otp_hash').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
+    if (registrarCheckError) return NextResponse.json({ ok: false, error: 'Unable to verify Owner access safely right now.' }, { status: 503 });
+    const ownerCodeIsRegistrarOtp = (activeRegistrars || []).some(registrar => registrar.weekly_otp_hash && verifyWeeklyStaffCode(String(registrar.id), code, String(registrar.weekly_otp_hash)));
+    if (!ownerCodeIsRegistrarOtp) {
+      attemptsByClient.delete(key);
+      const response = NextResponse.json({ ok: true, role: 'Owner' });
+      setSessionCookie(response, createStaffSession(OWNER, now));
+      return response;
+    }
+  }
+  if (payload?.mode === 'owner' && !ownerCodeConfigured) {
+    return NextResponse.json({ ok: false, error: 'Owner access code is not configured on the server.' }, { status: 500 });
+  }
   const retryAfter = lockedOut(key, now);
   if (retryAfter) return unauthorized(retryAfter);
+  if (!/^\d{6}$/.test(code)) {
+    const lockedUntil = recordFailure(key, now);
+    return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
+  }
 
   const supabase = getAdminSupabase();
-  if (!supabase) return NextResponse.json({ ok: false, error: 'Staff authentication is not configured on the server.' }, { status: 503 });
+  if (!supabase) {
+    const lockedUntil = recordFailure(key, now);
+    return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Staff authentication is not configured on the server.' }, { status: 503 });
+  }
   const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
-  if (staffError) return NextResponse.json({ ok: false, error: 'Unable to verify staff access right now.' }, { status: 503 });
+  if (staffError) {
+    const lockedUntil = recordFailure(key, now);
+    return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Unable to verify staff access right now.' }, { status: 503 });
+  }
   const matchingStaff: (typeof registrars)[number][] = [];
   for (const candidate of registrars || []) {
     const expiry = candidate.otp_expires_at ? new Date(candidate.otp_expires_at).getTime() : 0;
-    const candidateMatches = Boolean(candidate.weekly_otp_hash && Number.isFinite(expiry) && expiry > now && verifyWeeklyStaffCode(String(candidate.id), payload.code, String(candidate.weekly_otp_hash)));
+    const candidateMatches = Boolean(candidate.weekly_otp_hash && Number.isFinite(expiry) && expiry > now && verifyWeeklyStaffCode(String(candidate.id), code, String(candidate.weekly_otp_hash)));
     if (candidateMatches) matchingStaff.push(candidate);
   }
   if (matchingStaff.length !== 1) {
@@ -226,11 +238,11 @@ export async function POST(req: NextRequest) {
   }
   const staff = matchingStaff[0];
   const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('role', 'Registrar').eq('is_active', true).eq('weekly_otp_hash', staff.weekly_otp_hash).eq('otp_expires_at', staff.otp_expires_at).select('id').maybeSingle();
-  if (updateError) return NextResponse.json({ error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
-  if (!activeStaff) return NextResponse.json({ error: 'Staff access code changed or is no longer active.' }, { status: 403 });
+  if (updateError) return NextResponse.json({ ok: false, error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
+  if (!activeStaff) return NextResponse.json({ ok: false, error: 'Staff access code changed or is no longer active.' }, { status: 403 });
   attemptsByClient.delete(key);
-  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: String(staff.role) };
-  const response = NextResponse.json({ ok: true });
+  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: 'Registrar' };
+  const response = NextResponse.json({ ok: true, role: 'Registrar' });
   setSessionCookie(response, createStaffSession(identity, now));
   return response;
 }
