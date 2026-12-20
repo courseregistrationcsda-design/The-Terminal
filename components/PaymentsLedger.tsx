@@ -61,6 +61,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
   const [saving, setSaving] = useState(false);
   const [scheduleCopyState, setScheduleCopyState] = useState<'ready' | 'sending' | 'sent' | 'error' | ''>('');
   const [scheduleCopyError, setScheduleCopyError] = useState('');
+  const scheduleCopyIdempotencyKey = useRef('');
   const scheduleUpdatedRef = useRef(onScheduleUpdated);
   scheduleUpdatedRef.current = onScheduleUpdated;
 
@@ -210,6 +211,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
     if (!version || !recipientEmail || scheduleCopyState === 'sending') return;
     setScheduleCopyState('sending');
     setScheduleCopyError('');
+    if (!scheduleCopyIdempotencyKey.current) scheduleCopyIdempotencyKey.current = crypto.randomUUID();
     try {
       const threadResponse = await fetch(`/api/sync-emails?submissionId=${encodeURIComponent(submissionId)}`);
       const threadResult = await threadResponse.json().catch(() => ({}));
@@ -221,10 +223,12 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       const subject = /^Re:/i.test(originalSubject) ? originalSubject : `Re: ${originalSubject}`;
       const scheduleLines = (version.schedule_snapshot || []).map((stage: any) => `${stage.stage}: ${stage.dueDate || '—'} · ${stage.share || ''} · ₱${Number(stage.paidAmount ?? stage.amountDue ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · ${stage.status || 'UNPAID'}${stage.orReference ? ` · OR ${stage.orReference}` : ''}`).join('\\n');
       const messageBody = `Updated payment schedule for ${studentName || 'the student'} (Ref ${referenceId})\\n${version.version_label}\\nNet total: ${money(Number(version.net_total))}\\nTotal paid: ${money(Number(version.total_paid))}\\nBalance due: ${money(Number(version.balance_due))}\\n\\n${scheduleLines}`;
-      const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: recipientEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body: messageBody }) });
+      const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idempotencyKey: scheduleCopyIdempotencyKey.current, to: recipientEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body: messageBody }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Unable to send schedule copy in the existing thread.');
       setScheduleCopyState('sent');
+      scheduleCopyIdempotencyKey.current = '';
+      if (typeof result.warning === 'string') setScheduleCopyError(result.warning);
     } catch (caught) {
       setScheduleCopyError(caught instanceof Error ? caught.message : 'Unable to send schedule copy.');
       setScheduleCopyState('error');
@@ -251,7 +255,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
 
     {error && !confirmOpen && <div role="alert" className="mx-3 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</div>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-white px-4 py-3 text-xs"><span>Total received <strong className="tabular-nums">{money(totalReceived)}</strong></span><span className="rounded-md bg-amber-50 px-3 py-2 font-bold text-zinc-900">Balance still due · {money(balance)}</span></div>
-    {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="inline-flex min-h-11 items-center rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
+    {scheduleCopyState && <div role="status" className="border-t bg-emerald-50 px-4 py-3 text-xs text-emerald-900"><div className="flex flex-wrap items-center justify-between gap-2"><span>{scheduleCopyState === 'sent' ? `Sent to ${recipientEmail} in Thread ✓${scheduleCopyError ? ` · ${scheduleCopyError}` : ''}` : scheduleCopyState === 'sending' ? `Sending updated schedule to ${recipientEmail}…` : scheduleCopyState === 'error' ? scheduleCopyError : `New schedule version saved. Send an updated copy to ${recipientEmail} in the existing thread.`}</span>{scheduleCopyState !== 'sent' && scheduleCopyState !== 'sending' && <button type="button" onClick={() => void sendUpdatedScheduleCopy()} className="inline-flex min-h-11 items-center rounded-md border border-emerald-800 bg-white px-3 py-2 font-semibold">Send Updated Schedule Copy to Recipient (In-Thread)</button>}</div></div>}
 
     {(!callVerified || promoHoldActive) && <div className="mx-3 mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-950">{promoHoldActive ? 'Pending Promo Verification — payment entry is on hold.' : 'Call-Before-Pay: verify the enrollment by phone before recording payment.'}</div>}
     <div className="payment-entry-form border-t bg-zinc-50 p-3 print:hidden">

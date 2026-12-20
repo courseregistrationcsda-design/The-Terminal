@@ -9,6 +9,33 @@ function createAuditEntry(actor: { actorName: string; actorRole: string }, actio
 }
 async function reconcilePendingEmailAudits(submissionIds: string[]) {
   if (!submissionIds.length) return;
+  const { data: recoveries, error: recoveryError } = await supabase.from('submission_email_send_attempts')
+    .select('idempotency_key,outbound_payload').in('submission_id', submissionIds)
+    .eq('state', 'sent').not('outbound_payload', 'is', null).order('updated_at', { ascending: true }).limit(5);
+  if (recoveryError) { console.error('Outbound email recovery read failed:', recoveryError); return; }
+  for (const recovery of recoveries || []) {
+    const payload = recovery.outbound_payload as any;
+    const thread = payload?.thread;
+    const event = payload?.auditEntry;
+    if (!thread || !event || !event.id) continue;
+    const { error: threadError } = await supabase.from('submission_emails')
+      .upsert(thread, { onConflict: 'audit_entry_id' }).select('id').maybeSingle();
+    if (threadError) { console.error('Outbound email thread recovery failed:', threadError); continue; }
+    const { data: auditData, error: auditError } = await supabase.rpc('update_submission_with_audit', {
+      p_submission_id: thread.submission_id, p_values: {}, p_audit_entries: [event],
+      p_actor_label: `${event.actorName} · ${event.actorRole}`,
+    });
+    if (auditError || !Array.isArray(auditData) || auditData.length === 0) {
+      console.error('Outbound email audit recovery remains pending:', auditError || 'Submission not found.');
+      continue;
+    }
+    const { error: markerError } = await supabase.from('submission_emails')
+      .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', event.id);
+    if (markerError) { console.error('Outbound email completion marker remains pending:', markerError); continue; }
+    const { error: clearError } = await supabase.from('submission_email_send_attempts')
+      .update({ outbound_payload: null, updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
+    if (clearError) console.error('Outbound email recovery payload cleanup failed:', clearError);
+  }
   const { data: pending, error } = await supabase.from('submission_emails')
     .select('submission_id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
     .in('submission_id', submissionIds).eq('direction', 'outbound')
@@ -19,12 +46,12 @@ async function reconcilePendingEmailAudits(submissionIds: string[]) {
     if (!message.audit_entry_id) continue;
     const actorName = message.audit_actor_name || 'Unknown staff';
     const actorRole = message.audit_actor_role || 'Unknown role';
-    const entry = { id: message.audit_entry_id, at: message.sent_at, actorName, actorRole, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 250)}"` };
-    const { error: auditError } = await supabase.rpc('update_submission_with_audit', {
+    const entry = { id: message.audit_entry_id, at: message.sent_at, actorName, actorRole, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 220)}"`.slice(0, 240) };
+    const { data, error: auditError } = await supabase.rpc('update_submission_with_audit', {
       p_submission_id: message.submission_id, p_values: {}, p_audit_entries: [entry],
       p_actor_label: `${actorName} · ${actorRole}`,
     });
-    if (auditError) { console.error('Pending email audit append failed:', auditError); continue; }
+    if (auditError || !Array.isArray(data) || data.length === 0) { console.error('Pending email audit append failed:', auditError || 'Submission not found.'); continue; }
     const { error: markerError } = await supabase.from('submission_emails')
       .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
     if (markerError) console.error('Pending email audit completion marker failed:', markerError);
@@ -59,7 +86,7 @@ export async function PATCH(req:NextRequest){
   if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const body=await req.json().catch(()=>null);
   if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({error:'Invalid request body.'},{status:400});
-  const {table,id,registrar_name,selfie_path,selfie_url,...values}=body;
+  const {table,id,registrar_name,selfie_path,selfie_url,expected_registrar_notes,append_registrar_note,...values}=body;
   if(!['submissions','banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400});
   if(table==='submissions'){
     const verificationNote=typeof values.registrar_notes==='string'&&/\b(?:CALL VERIFIED|PROMO APPROVED|PROMO REVERTED|SEAT LOCKED):/i.test(values.registrar_notes);
@@ -80,6 +107,15 @@ export async function PATCH(req:NextRequest){
     if ('registrar_notes' in values && values.registrar_notes !== null && typeof values.registrar_notes !== 'string') {
       return NextResponse.json({ error: 'Registrar Notes must be text or null.' }, { status: 400 });
     }
+    if (append_registrar_note !== undefined && (typeof append_registrar_note !== 'string' || 'registrar_notes' in values)) {
+      return NextResponse.json({ error: 'A Registrar Note append must be text and cannot replace the full note.' }, { status: 400 });
+    }
+    if ('registrar_notes' in values && expected_registrar_notes !== null && typeof expected_registrar_notes !== 'string') {
+      return NextResponse.json({ error: 'Expected Registrar Notes must be text or null.' }, { status: 400 });
+    }
+    if ('registrar_notes' in values && !Object.prototype.hasOwnProperty.call(body, 'expected_registrar_notes')) {
+      return NextResponse.json({ error: 'Refresh the submission before saving Registrar Notes.' }, { status: 400 });
+    }
     const verificationNote=typeof values.registrar_notes==='string'&&/\b(?:CALL VERIFIED|PROMO APPROVED|PROMO REVERTED|SEAT LOCKED):/i.test(values.registrar_notes);
     const verificationStatus=typeof values.status==='string'&&['Called','Confirmed'].includes(values.status);
     const payload=values.raw_payload&&typeof values.raw_payload==='object'?values.raw_payload as Record<string,unknown>:null;
@@ -90,15 +126,16 @@ export async function PATCH(req:NextRequest){
     }
     const events = [];
     if ('status' in values) events.push(createAuditEntry(actor, 'status', ''));
-    if ('registrar_notes' in values) events.push(createAuditEntry(actor, 'note', ''));
+    if ('registrar_notes' in values || typeof append_registrar_note === 'string') events.push(createAuditEntry(actor, 'note', ''));
     if (events.length) {
+      const auditedValues = { ...values, ...(Object.prototype.hasOwnProperty.call(body, 'expected_registrar_notes') ? { __expected_registrar_notes: expected_registrar_notes } : {}), ...(typeof append_registrar_note === 'string' ? { __append_registrar_note: append_registrar_note } : {}) };
       const { data, error } = await supabase.rpc('update_submission_with_audit', {
         p_submission_id: id,
-        p_values: values,
+        p_values: auditedValues,
         p_audit_entries: events,
         p_actor_label: `${actor.actorName} · ${actor.actorRole}`,
       });
-      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      if (error) return NextResponse.json({ error: error.message }, { status: error.code === '40001' ? 409 : 500 });
       if (!data?.length) return NextResponse.json({ error: 'Submission not found.' }, { status: 404 });
       return NextResponse.json(data);
     }
