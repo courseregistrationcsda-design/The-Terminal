@@ -1,0 +1,78 @@
+# The Terminal — Project Specification & Living Architecture
+
+_Last reviewed: 2026-12-20 · Current release: 2.8.19_
+
+## Product
+
+The Terminal is a private registrar and operations workspace for Cordillera School of Digital Arts (CSDA), Baguio City, Philippines. It is a Next.js application for reviewing enrollment submissions, payment schedules, email conversations, Banner campaigns, staff access, and Philippine DPA (RA 10173) operational disclosures.
+
+## Stack & Runtime
+
+- Next.js 15 App Router, React 19, TypeScript, Tailwind CSS.
+- Supabase/PostgreSQL for submissions, registered apps, Banner campaigns/audiences, payment and vault audit records, and staff roster data.
+- Server-side integrations use Supabase service-role credentials, SMTP/Nodemailer, and optional Resend delivery. Never expose service-role credentials in browser code.
+- Vercel hosts production and preview deployments. `npm run dev` listens on `0.0.0.0`; `npm run build` is the required local release check.
+- Avoid adding dependencies unless the active task explicitly requires them.
+
+## Main Architecture
+
+- `app/page.tsx` is the authenticated registrar workspace and primary navigation shell. It provides submission review, email threads, payment and vault workflows, Operations navigation, and the signed-in Profile menu.
+- `app/login/page.tsx` provides Staff Access and Owner Access. `middleware.ts` validates the signed `terminal_session` cookie and enforces the existing 15-minute idle timeout.
+- `lib/staffAuth.ts` hashes weekly OTPs and signs/verifies the session identity payload. Keep session signing configuration consistent with the middleware and existing registrar session verifier.
+- `components/OperationsWorkspace.tsx` contains Operations disclosures/security architecture, backup controls, and the Owner-only Authorized Personnel manager.
+- `components/BannerEmailStudio.tsx` manages Banner website notices, campaigns, and CSV audiences. Preserve client-side JPEG compression (at most 110 KB), inline `cid:csda-ad-banner` delivery, and PATCH artwork update/clear behavior.
+- `lib/parseSubmission.ts`, payment/vault helpers, and existing API routes are core data-processing paths. Preserve their contracts unless explicitly requested.
+
+## Authentication & Staff Roster
+
+- Owner authentication uses the server-only `TERMINAL_OWNER_CODE`; the value must never be committed or included in browser bundles.
+- Registrar access uses an email plus a randomly generated six-digit weekly OTP. Store only `SHA-256(staffId + ':' + code)` and an expiration timestamp (seven days) in `public.terminal_staff`.
+- Session identity is signed in the HTTP-only `terminal_session` cookie and contains `last_activity`, `fullName`, `email`, `role`, and, for staff, `staffId`.
+- `GET /api/session` reports the verified identity. `app/api/staff/route.ts` protects roster reads and mutations by requiring a verified Owner session. Login failure throttling currently uses in-process memory; it is not a distributed rate limiter.
+- `supabase/migrations/20261220_terminal_staff.sql` creates the roster and seeds only the Owner record. RLS is enabled. Server-side staff APIs use the service-role key and bypass RLS; do not add broad `anon`/`authenticated` policies to this table because that would expose or permit tampering with roster/OTP data.
+- **Known access-control limitation:** disabling a staff roster entry blocks subsequent staff sign-ins but does not revoke an already-issued stateless session immediately. Existing sessions remain subject to the idle timeout. Treat immediate session revocation as an unresolved security requirement before claiming it is implemented.
+
+## Key API Surface
+
+- Intake and submission: `/api/catch`, `/api/data`, `/api/submissions/[id]`.
+- Login/session: `/api/login`, `/api/logout`, `/api/session`, `/api/staff`.
+- Email: `/api/send-email`, `/api/sync-emails`, `/api/emails/[id]`, `/api/email-attachment`.
+- Payments and vault: `/api/payments`, `/api/vault-audit`.
+- Banner: `/api/banner-campaigns` and its `process`, `status`, and `image-grid` routes; `/api/banner-audiences`, `/api/banner-upload`, `/api/banner-unsubscribe`.
+- Backup: `/api/export-zip/request` and `/api/export-zip/download`.
+
+Keep existing route names, Supabase table contracts, webhook behavior, and email delivery semantics stable unless the active task explicitly authorizes a change.
+
+## Database & Privacy
+
+- Migrations are in `supabase/migrations/`; review existing schema and RLS policies before changing data access.
+- Important domain records include submissions, payment schedules/receipts, vault audit evidence, registered apps, Banner campaigns/audiences/recipients, and terminal staff.
+- Follow data-minimization principles for personal information under Philippine DPA (RA 10173). Do not persist raw card numbers, plaintext credentials, OTP plaintext, or authentication tokens in browser storage.
+- Any new table must have explicit grants, a least-privilege RLS policy, and `NOTIFY pgrst, 'reload schema';`. Public-facing grants must not be mistaken for safe access: RLS must prevent unauthorized reads and writes.
+
+## UI & Accessibility
+
+- Use the existing clean light theme with a `#F8FAFC` canvas, white cards, slate borders/type, clear focus indicators, and restrained spacing.
+- Every responsive UI change must avoid horizontal overflow and maintain touch targets of at least 44px at 375px mobile, 768–1024px tablet, and 1280px desktop, in portrait and landscape where applicable.
+- Include honest loading, empty, success, error, and retry states for asynchronous flows. Do not show success until server/database confirmation.
+- Respect `prefers-reduced-motion` and preserve accessible keyboard, focus, and screen-reader behavior.
+
+## Release Ledger
+
+| Version | Main merge commit | Summary | Status |
+|---|---|---|---|
+| 2.8.19 | `9483a8348d7252c619793c393e33e6ec28d78dcf` | Owner permanent-code authentication, weekly staff OTPs, Owner-managed staff onboarding/rotation/suspension, named Profile identity, Operations and RA 10173 disclosures. | PR #54 merged; Vercel, Sourcery, and Vercel Preview Comments checks passed. Production rollout was not independently verified in this document. |
+
+### 2.8.19 Schema & API additions
+
+- Added `public.terminal_staff` via `supabase/migrations/20261220_terminal_staff.sql`; owner seed: Niño Jose Seriosa (`courseregistration.csda@gmail.com`).
+- Added `POST /api/login` modes for Owner and staff, plus the neutral `action: 'request-code'` response for weekly code requests.
+- Added `GET /api/session` for verified signed identity and Owner-protected `GET`, `POST`, `PATCH`, and `DELETE /api/staff` roster operations.
+- Weekly OTP expiration: 7 days. Session inactivity timeout: 15 minutes. Login lockout: 5 failed attempts for 15 minutes (current limiter is process-local).
+
+## Change & Release Workflow
+
+- Read `AGENTS.md` and the relevant API/schema/component before editing.
+- Modify only files authorized by the active request; do not fold in unrelated cleanup.
+- Before pushing, run `git diff --check` and `npm run build`. Review the full diff and check security/data-integrity implications.
+- Open/update a PR targeting `main`; merge only after required Vercel checks pass and no unresolved blockers remain.
