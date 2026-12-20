@@ -7,6 +7,29 @@ export const dynamic = 'force-dynamic';
 function createAuditEntry(actor: { actorName: string; actorRole: string }, action: string, summary: string) {
   return { id: crypto.randomUUID(), at: new Date().toISOString(), actorName: actor.actorName, actorRole: actor.actorRole, action, summary };
 }
+async function reconcilePendingEmailAudits(submissionIds: string[]) {
+  if (!submissionIds.length) return;
+  const { data: pending, error } = await supabase.from('submission_emails')
+    .select('submission_id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
+    .in('submission_id', submissionIds).eq('direction', 'outbound')
+    .not('audit_entry_id', 'is', null).is('audit_completed_at', null)
+    .order('sent_at', { ascending: true }).limit(10);
+  if (error) { console.error('Pending email audit read failed:', error); return; }
+  for (const message of pending || []) {
+    if (!message.audit_entry_id) continue;
+    const actorName = message.audit_actor_name || 'Unknown staff';
+    const actorRole = message.audit_actor_role || 'Unknown role';
+    const entry = { id: message.audit_entry_id, at: message.sent_at, actorName, actorRole, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 250)}"` };
+    const { error: auditError } = await supabase.rpc('update_submission_with_audit', {
+      p_submission_id: message.submission_id, p_values: {}, p_audit_entries: [entry],
+      p_actor_label: `${actorName} · ${actorRole}`,
+    });
+    if (auditError) { console.error('Pending email audit append failed:', auditError); continue; }
+    const { error: markerError } = await supabase.from('submission_emails')
+      .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
+    if (markerError) console.error('Pending email audit completion marker failed:', markerError);
+  }
+}
 export async function GET(req: NextRequest) {
   const auth = await verifyActiveSession(req);
   if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
@@ -16,6 +39,13 @@ export async function GET(req: NextRequest) {
  try {
   const {data,error}=await query;
   if(error){if(table==='banners'||table==='terminal_settings')return NextResponse.json({data:[]});return NextResponse.json({error:error.message},{status:500})}
+  if (table === 'submissions' && Array.isArray(data)) {
+    await reconcilePendingEmailAudits(data.map((row: any) => String(row.id)));
+    let refreshed = supabase.from('submissions').select('*').order('created_at', { ascending: false });
+    if (app && app !== 'all') refreshed = refreshed.eq('app_id', app);
+    const result = await refreshed;
+    return NextResponse.json(result.error ? data : result.data);
+  }
   return NextResponse.json(data);
  } catch (error) {
   if(table==='banners'||table==='terminal_settings')return NextResponse.json({data:[]});

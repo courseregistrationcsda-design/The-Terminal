@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
+import { createHash } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 import { verifyActiveSession } from '@/lib/staffAuth';
@@ -60,6 +61,7 @@ export async function POST(request: NextRequest) {
   const threadLocked = payload.threadLocked === true;
   const inReplyTo = requestedInReplyTo ? normalizeMessageId(requestedInReplyTo) : '';
   const submissionId = typeof payload.submissionId === 'string' ? payload.submissionId.trim() : '';
+  const idempotencyKey = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
   let targetInReplyTo = inReplyTo;
   let storedTargetMessageId = requestedInReplyTo;
   let lockedReferences: string[] = [];
@@ -211,9 +213,48 @@ export async function POST(request: NextRequest) {
   }
 
 
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+    return NextResponse.json({ ok: false, error: 'A valid idempotencyKey is required to safely send a reply.' }, { status: 400 });
+  }
   const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER;
   const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  if (smtpUser && smtpPass) {
+  const hasSmtp = Boolean(smtpUser && smtpPass);
+  const hasResend = Boolean(process.env.RESEND_API_KEY);
+  if (!hasSmtp && !hasResend) return NextResponse.json({ ok: false, error: 'Email sender credentials not configured in Vercel environment variables.' }, { status: 503 });
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    submissionId, to,
+    subject: typeof payload.subject === 'string' ? payload.subject.trim() : '',
+    body,
+    imageUrls,
+    appName,
+    inReplyTo: requestedInReplyTo,
+    rootSubject: typeof payload.rootSubject === 'string' ? payload.rootSubject.trim() : '',
+    references: collectMessageIds(payload.references ?? payload.referencesChain),
+  })).digest('hex');
+  const { data: claim, error: claimError } = await supabase.rpc('claim_submission_email_send', {
+    p_idempotency_key: idempotencyKey,
+    p_submission_id: submissionId,
+    p_request_fingerprint: fingerprint,
+    p_actor_name: session.fullName,
+    p_actor_role: session.role,
+  });
+  if (claimError || !claim) return NextResponse.json({ ok: false, error: 'Unable to reserve this email send safely.' }, { status: 503 });
+  if (!claim.claimed) {
+    if (claim.state === 'conflict') return NextResponse.json({ ok: false, error: 'This idempotency key was already used for different email content. Start a new send attempt.' }, { status: 409 });
+    if (claim.state === 'sent') return NextResponse.json({ ok: true, ...(claim.response || {}), subject, warning: claim.response?.warning });
+    return NextResponse.json({ ok: true, retrySameKey: true, warning: 'A send attempt with this key is already in progress or has uncertain delivery. No duplicate was sent; check the thread before retrying.' }, { status: 202 });
+  }
+  const finishSend = async (state: 'sent' | 'failed' | 'uncertain', response: Record<string, unknown>) => {
+    try {
+      const { error } = await supabase.rpc('finish_submission_email_send', { p_idempotency_key: idempotencyKey, p_state: state, p_response: response });
+      if (error) console.error(`Unable to persist outbound email attempt state ${state}:`, error);
+      return error;
+    } catch (error) {
+      console.error(`Unable to persist outbound email attempt state ${state}:`, error);
+      return error;
+    }
+  };
+  if (hasSmtp && smtpUser && smtpPass) {
     const smtpHost = (process.env.SMTP_HOST || 'https://gmail.com').replace(/^https?:\/\//, '');
     const smtpPort = Number(process.env.SMTP_PORT || 465);
     try {
@@ -238,16 +279,20 @@ export async function POST(request: NextRequest) {
           ...(targetInReplyTo ? { 'In-Reply-To': targetInReplyTo, References: targetReferences } : {}),
         },
       });
-      let storage: { threadError?: unknown; auditError?: unknown } = {};
+      await finishSend('sent', { messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences, warning: 'Email delivered; thread and audit records are being reconciled.' });
+      let storage: { threadError?: unknown; auditError?: unknown; auditEntryId?: string } = {};
       try { storage = await storeOutbound(smtpUser, info?.messageId || null); }
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
       const warning = await settleEmailAudit(storage);
-      return NextResponse.json({ ok: true, ...(warning ? { warning } : {}), messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
+      const result = { messageId: info?.messageId || null, subject, inReplyTo: targetInReplyTo, references: targetReferences, ...(warning ? { warning } : {}) };
+      await finishSend('sent', result);
+      return NextResponse.json({ ok: true, ...result });
     } catch (error) {
-      console.error('Registrar SMTP delivery failed:', error);
-      return NextResponse.json({ ok: false, error: 'Unable to send email through the configured SMTP account.' }, { status: 502 });
+      console.error('Registrar SMTP delivery failed or could not be confirmed:', error);
+      await finishSend('uncertain', { warning: 'SMTP delivery could not be confirmed. Do not retry this request key; verify the email thread.' });
+      return NextResponse.json({ ok: false, error: 'Unable to confirm email delivery; check the thread before retrying.' }, { status: 502 });
     }
   }
 
@@ -270,22 +315,28 @@ export async function POST(request: NextRequest) {
         }),
       });
       if (!response.ok) {
-        console.error('Registrar Resend delivery failed:', await response.text());
+        const detail = await response.text();
+        console.error('Registrar Resend delivery failed:', detail);
+        await finishSend('failed', { error: 'Unable to send email through the configured sender.' });
         return NextResponse.json({ ok: false, error: 'Unable to send email through the configured sender.' }, { status: 502 });
       }
       const resendResult = await response.json().catch(() => ({}));
+      await finishSend('sent', { messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences, warning: 'Email delivered; thread and audit records are being reconciled.' });
       const sender = process.env.RESEND_FROM_EMAIL || 'CSDA Registrar <onboarding@resend.dev>';
       const senderEmail = sender.match(/<([^>]+)>/)?.[1] || sender;
-      let storage: { threadError?: unknown; auditError?: unknown } = {};
+      let storage: { threadError?: unknown; auditError?: unknown; auditEntryId?: string } = {};
       try { storage = await storeOutbound(senderEmail, typeof resendResult.id === 'string' ? resendResult.id : null); }
       catch (storageError) { storage = { threadError: storageError }; }
       if (storage.threadError) console.error('Email delivered, but its thread row could not be saved:', storage.threadError);
       if (storage.auditError) console.error('Email delivered and thread saved, but submission audit append failed:', storage.auditError);
       const warning = await settleEmailAudit(storage);
-      return NextResponse.json({ ok: true, ...(warning ? { warning } : {}), messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences });
+      const result = { messageId: typeof resendResult.id === 'string' ? resendResult.id : null, subject, inReplyTo: targetInReplyTo, references: targetReferences, ...(warning ? { warning } : {}) };
+      await finishSend('sent', result);
+      return NextResponse.json({ ok: true, ...result });
     } catch (error) {
-      console.error('Registrar Resend request failed:', error);
-      return NextResponse.json({ ok: false, error: 'Unable to reach the configured email sender.' }, { status: 502 });
+      console.error('Registrar Resend request failed or delivery could not be confirmed:', error);
+      await finishSend('uncertain', { warning: 'Email delivery could not be confirmed. Do not retry this request key; verify the email thread.' });
+      return NextResponse.json({ ok: false, error: 'Unable to confirm email delivery; check the thread before retrying.' }, { status: 502 });
     }
   }
 

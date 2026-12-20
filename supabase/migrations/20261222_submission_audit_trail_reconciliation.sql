@@ -30,6 +30,82 @@ WHERE (entry.value->>'id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
   AND entry.value->>'summary' IS NOT NULL
 ON CONFLICT (id) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS public.submission_email_send_attempts (
+  idempotency_key uuid PRIMARY KEY,
+  submission_id uuid NOT NULL REFERENCES public.submissions(id) ON DELETE CASCADE,
+  request_fingerprint text NOT NULL,
+  actor_name text NOT NULL,
+  actor_role text NOT NULL,
+  state text NOT NULL DEFAULT 'sending' CHECK (state IN ('sending', 'sent', 'failed', 'uncertain')),
+  response jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.submission_email_send_attempts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS submission_email_send_attempts_service_role_only ON public.submission_email_send_attempts;
+CREATE POLICY submission_email_send_attempts_service_role_only ON public.submission_email_send_attempts
+  FOR ALL TO service_role USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
+REVOKE ALL ON TABLE public.submission_email_send_attempts FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.submission_email_send_attempts TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_submission_email_send(
+  p_idempotency_key uuid,
+  p_submission_id uuid,
+  p_request_fingerprint text,
+  p_actor_name text,
+  p_actor_role text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_attempt public.submission_email_send_attempts%ROWTYPE;
+BEGIN
+  IF p_request_fingerprint IS NULL OR length(p_request_fingerprint) <> 64
+     OR p_actor_name IS NULL OR length(trim(p_actor_name)) NOT BETWEEN 1 AND 160
+     OR p_actor_role IS NULL OR length(trim(p_actor_role)) NOT BETWEEN 1 AND 60 THEN
+    RAISE EXCEPTION 'Invalid outbound email idempotency request.';
+  END IF;
+  INSERT INTO public.submission_email_send_attempts (idempotency_key, submission_id, request_fingerprint, actor_name, actor_role)
+  VALUES (p_idempotency_key, p_submission_id, p_request_fingerprint, p_actor_name, p_actor_role)
+  ON CONFLICT (idempotency_key) DO NOTHING;
+  SELECT * INTO v_attempt FROM public.submission_email_send_attempts WHERE idempotency_key = p_idempotency_key FOR UPDATE;
+  IF v_attempt.submission_id <> p_submission_id OR v_attempt.request_fingerprint <> p_request_fingerprint THEN
+    RETURN jsonb_build_object('claimed', false, 'state', 'conflict');
+  END IF;
+  IF v_attempt.state = 'failed' THEN
+    UPDATE public.submission_email_send_attempts SET state = 'sending', response = NULL, updated_at = now()
+    WHERE idempotency_key = p_idempotency_key;
+    RETURN jsonb_build_object('claimed', true, 'state', 'sending');
+  END IF;
+  RETURN jsonb_build_object('claimed', false, 'state', v_attempt.state, 'response', v_attempt.response);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.claim_submission_email_send(uuid,uuid,text,text,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_submission_email_send(uuid,uuid,text,text,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.finish_submission_email_send(
+  p_idempotency_key uuid,
+  p_state text,
+  p_response jsonb
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_state NOT IN ('sent', 'failed', 'uncertain') THEN RAISE EXCEPTION 'Invalid email attempt state.'; END IF;
+  UPDATE public.submission_email_send_attempts SET state = p_state, response = p_response, updated_at = now()
+  WHERE idempotency_key = p_idempotency_key;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Email attempt not found.'; END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.finish_submission_email_send(uuid,text,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_submission_email_send(uuid,text,jsonb) TO service_role;
+
 ALTER TABLE public.submission_vault_audits
   ADD COLUMN IF NOT EXISTS audit_event_id uuid,
   ADD COLUMN IF NOT EXISTS audit_note_line text,
@@ -130,7 +206,7 @@ BEGIN
 
   SELECT string_agg(format('%I = ($1).%I', input_keys.key, input_keys.key), ', ')
   INTO v_assignments FROM jsonb_object_keys(v_values) AS input_keys(key);
-  IF v_append_note IS NOT NULL AND position('registrar_notes' in coalesce(v_assignments, '')) = 0 THEN
+  IF v_append_note IS NOT NULL AND NOT (v_values ? 'registrar_notes') THEN
     v_assignments := concat_ws(', ', nullif(v_assignments, ''), 'registrar_notes = ($1).registrar_notes');
   END IF;
 
