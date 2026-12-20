@@ -46,6 +46,17 @@ function getAdminSupabase() {
   return url && serviceKey ? createClient(url, serviceKey, { auth: { persistSession: false } }) : null;
 }
 
+export async function GET() {
+  const supabase = getAdminSupabase();
+  if (!supabase) return NextResponse.json({ hasActiveStaff: false });
+  const { count, error } = await supabase.from('terminal_staff').select('id', { count: 'exact', head: true }).eq('role', 'Registrar').eq('is_active', true);
+  if (error) {
+    console.error('[login] active registrar status check failed:', error);
+    return NextResponse.json({ hasActiveStaff: false });
+  }
+  return NextResponse.json({ hasActiveStaff: (count || 0) > 0 });
+}
+
 function setSessionCookie(response: NextResponse, token: string) {
   response.cookies.set(STAFF_SESSION_COOKIE, token, {
     httpOnly: true,
@@ -154,7 +165,7 @@ export async function POST(req: NextRequest) {
   if (payload?.mode !== 'owner' && payload?.mode !== 'staff') return NextResponse.json({ error: 'Choose Staff Access or Owner Access.' }, { status: 400 });
   if (payload.mode === 'owner') {
     const expected = process.env.TERMINAL_OWNER_CODE;
-    if (!expected?.trim()) return NextResponse.json({ error: 'Owner access code is not configured on the server.' }, { status: 500 });
+    if (!expected?.trim()) return NextResponse.json({ ok: false, error: 'Owner access code is not configured on the server.' }, { status: 500 });
     if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
     if (!/^\d{6}$/.test(expected)) return NextResponse.json({ error: 'Owner access code is not configured on the server.' }, { status: 500 });
     if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
@@ -180,13 +191,17 @@ export async function POST(req: NextRequest) {
   const retryAfter = lockedOut(key, now);
   if (retryAfter) return unauthorized(retryAfter);
 
-  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
   const supabase = getAdminSupabase();
-  if (!supabase || !email) return unauthorized();
-  const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
-  const expiresAt = staff?.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
-  const valid = !error && staff && staff.weekly_otp_hash && Number.isFinite(expiresAt) && expiresAt > now && verifyWeeklyStaffCode(String(staff.id), payload.code, String(staff.weekly_otp_hash));
-  if (!valid) {
+  if (!supabase) return NextResponse.json({ ok: false, error: 'Staff authentication is not configured on the server.' }, { status: 503 });
+  const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
+  if (staffError) return NextResponse.json({ ok: false, error: 'Unable to verify staff access right now.' }, { status: 503 });
+  let staff: (typeof registrars)[number] | null = null;
+  for (const candidate of registrars || []) {
+    const expiry = candidate.otp_expires_at ? new Date(candidate.otp_expires_at).getTime() : 0;
+    const candidateMatches = Boolean(candidate.weekly_otp_hash && Number.isFinite(expiry) && expiry > now && verifyWeeklyStaffCode(String(candidate.id), payload.code, String(candidate.weekly_otp_hash)));
+    if (candidateMatches) staff = candidate;
+  }
+  if (!staff) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
