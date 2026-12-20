@@ -82,7 +82,7 @@ function setSessionCookie(response: NextResponse, token: string) {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 14,
+    maxAge: 60 * 60 * 12,
   });
 }
 
