@@ -98,11 +98,12 @@ export default function LoginPage() {
 
   return <main className="flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-8 sm:px-6">
     <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8" aria-labelledby="login-title">
-      <header className="mb-8 text-center">
-        <button type="button" role="button" aria-label="The Terminal" disabled={isSubmitting} onClick={toggleOwnerMode} className="mx-auto flex min-h-[48px] min-w-[48px] items-center justify-center rounded-2xl bg-slate-900 text-base font-semibold text-white transition hover:bg-slate-700 focus:outline-none focus:ring-4 focus:ring-slate-300 disabled:cursor-not-allowed cursor-pointer">T.</button>
-        <p className="mt-5 text-xs font-semibold uppercase tracking-[.14em] text-slate-500">Cordillera School of Digital Arts</p>
-        <h1 id="login-title" className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">The Terminal</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">Secure registrar workspace access</p>
+      <header className="mb-8 flex items-center gap-3">
+        <button type="button" role="button" aria-label="The Terminal" disabled={isSubmitting} onClick={toggleOwnerMode} className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl bg-slate-900 text-base font-semibold text-white transition hover:bg-slate-700 focus:outline-none focus:ring-4 focus:ring-slate-300 disabled:cursor-not-allowed">T.</button>
+        <div className="min-w-0">
+          <h1 id="login-title" className="text-xl font-semibold tracking-tight text-slate-900">The Terminal</h1>
+          <p className="text-sm text-slate-500">{ownerMode ? 'Owner' : hasActiveStaff ? 'Registrar' : 'Authorized Access'}</p>
+        </div>
       </header>
 
       {ownerMode || hasActiveStaff ? <form onSubmit={submit} className="space-y-4">
@@ -112,11 +113,12 @@ export default function LoginPage() {
         {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm leading-5 text-rose-800">{error}</p>}
         <button type="submit" disabled={isSubmitting || code.length !== 6} className={buttonClass}>{isSubmitting ? 'Signing in…' : 'Continue'}</button>
         {!ownerMode && <div className="space-y-1 text-center text-xs leading-5 text-slate-500"><p>Weekly access codes expire after 7 days.</p><p>Contact an authorized Owner if you need a new code.</p></div>}
-      </form> : <div className="py-2 text-center">
-        {statusLoading ? <p role="status" className="text-sm text-slate-600">Checking authorized staff access…</p> : statusUnavailable ? <div className="space-y-3">
-          <p role="alert" className="text-sm leading-5 text-rose-800">Unable to check staff access right now.</p>
-          <button type="button" onClick={() => void checkActiveStaff()} className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100">Retry</button>
-        </div> : <p role="status" className="text-sm text-slate-600">Authorized personnel access only</p>}
+      </form> : <div className="border-t border-slate-100 pt-4 text-center">
+        <p role="status" className="text-sm text-slate-600">Authorized personnel access only</p>
+        {statusUnavailable && <div className="mt-3 space-y-2">
+          <p role="alert" className="text-xs leading-5 text-rose-700">Unable to check staff access right now.</p>
+          <button type="button" disabled={statusLoading} onClick={() => void checkActiveStaff()} className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100 disabled:opacity-50">{statusLoading ? 'Checking…' : 'Retry'}</button>
+        </div>}
       </div>}
     </section>
   </main>;
