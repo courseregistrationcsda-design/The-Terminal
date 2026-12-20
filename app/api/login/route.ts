@@ -156,7 +156,16 @@ export async function POST(req: NextRequest) {
     const expected = process.env.TERMINAL_OWNER_CODE;
     if (!expected?.trim()) return NextResponse.json({ error: 'Owner access code is not configured on the server.' }, { status: 500 });
     if (typeof payload.code !== 'string' || !/^\d{6}$/.test(payload.code)) return NextResponse.json({ error: 'Enter a valid 6-digit access code.' }, { status: 400 });
-    if (!verifyOwnerCode(payload.code, expected)) return NextResponse.json({ error: 'Invalid email or access code.' }, { status: 401 });
+    const ownerCodeMatches = verifyOwnerCode(payload.code, expected);
+    const ownerClientKey = clientKey(req);
+    const ownerNow = Date.now();
+    if (!ownerCodeMatches) {
+      const retryAfter = lockedOut(ownerClientKey, ownerNow);
+      if (retryAfter) return unauthorized(retryAfter);
+      const lockedUntil = recordFailure(ownerClientKey, ownerNow);
+      return lockedUntil ? unauthorized(Math.ceil((lockedUntil - ownerNow) / 1000)) : unauthorized();
+    }
+    attemptsByClient.delete(ownerClientKey);
     if (!hasStaffSessionSigningKey()) return NextResponse.json({ error: 'Session signing is not configured.' }, { status: 503 });
     const response = NextResponse.json({ ok: true });
     setSessionCookie(response, createStaffSession(OWNER, Date.now()));
