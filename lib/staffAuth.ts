@@ -11,7 +11,7 @@ export type StaffIdentity = {
 };
 
 type StaffSessionPayload = StaffIdentity & { last_activity: number };
-const STAFF_SESSION_IDLE_MS = 15 * 60 * 1000;
+const STAFF_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 function signingKey() {
   return process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
@@ -72,7 +72,7 @@ export function verifyStaffSession(token: string, now = Date.now()): StaffSessio
   try {
     const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as StaffSessionPayload;
     if (typeof payload.fullName !== 'string' || typeof payload.email !== 'string' || typeof payload.role !== 'string') return null;
-    if (!Number.isSafeInteger(payload.last_activity) || payload.last_activity > now + 30_000 || now - payload.last_activity > STAFF_SESSION_IDLE_MS) return null;
+    if (!Number.isSafeInteger(payload.last_activity) || payload.last_activity > now + 30_000 || now - payload.last_activity > STAFF_SESSION_MAX_AGE_MS) return null;
     if (payload.staffId !== undefined && typeof payload.staffId !== 'string') return null;
     return payload;
   } catch { return null; }
