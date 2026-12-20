@@ -26,7 +26,12 @@ export async function GET(request: NextRequest) {
   const session = verifyStaffSession(token);
   if (!session) return NextResponse.json({ ok: false }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
 
-  if (session.role !== 'Owner' && session.staffId) {
+  if (session.role !== 'Owner') {
+    if (!session.staffId || !Number.isSafeInteger(session.sessionVersion) || Number(session.sessionVersion) < 1) {
+      const response = NextResponse.json({ ok: false, error: 'Session revoked.' }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
+      clearSessionCookie(response);
+      return response;
+    }
     const supabase = getAdminSupabase();
     if (!supabase) return NextResponse.json({ ok: false, error: 'Session verification is temporarily unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     const { data: staff, error } = await supabase.from('terminal_staff').select('is_active,session_version').eq('id', session.staffId).maybeSingle();
