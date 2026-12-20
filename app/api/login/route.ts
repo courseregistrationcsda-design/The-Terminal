@@ -154,7 +154,7 @@ async function requestStaffCode(emailValue: unknown, request: NextRequest) {
       if (codeRequests.has(requestKey)) return NextResponse.json({ ok: true, message: STAFF_CODE_NOTICE });
       codeRequests.set(requestKey, now);
       await serializeStaffCodeRequest(email, async () => {
-        const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
+        const { data: staff, error } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at,session_version').eq('email', email).eq('is_active', true).neq('role', 'Owner').maybeSingle();
         if (error) throw error;
         if (!staff) return;
         const currentExpiry = staff.otp_expires_at ? new Date(staff.otp_expires_at).getTime() : 0;
@@ -164,13 +164,21 @@ async function requestStaffCode(emailValue: unknown, request: NextRequest) {
         const code = generateWeeklyStaffCode(candidate => (activeRows || []).some(row => row.weekly_otp_hash && verifyWeeklyStaffCode(String(row.id), candidate, String(row.weekly_otp_hash))));
         const otpHash = hashWeeklyStaffCode(String(staff.id), code);
         const expiresAt = new Date(Date.now() + STAFF_CODE_TTL_MS);
-        let updateQuery = supabase.from('terminal_staff').update({ weekly_otp_hash: otpHash, otp_expires_at: expiresAt.toISOString() }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner');
+        const currentSessionVersion = Number(staff.session_version ?? 1);
+        const nextSessionVersion = currentSessionVersion + 1;
+        let updateQuery = supabase.from('terminal_staff').update({ weekly_otp_hash: otpHash, otp_expires_at: expiresAt.toISOString(), session_version: nextSessionVersion }).eq('id', staff.id).eq('is_active', true).neq('role', 'Owner').eq('session_version', currentSessionVersion);
         updateQuery = staff.weekly_otp_hash == null ? updateQuery.is('weekly_otp_hash', null) : updateQuery.eq('weekly_otp_hash', staff.weekly_otp_hash);
         updateQuery = staff.otp_expires_at == null ? updateQuery.is('otp_expires_at', null) : updateQuery.eq('otp_expires_at', staff.otp_expires_at);
-        const { data: updated, error: updateError } = await updateQuery.select('id,weekly_otp_hash,otp_expires_at').maybeSingle();
+        const { data: updated, error: updateError } = await updateQuery.select('id,weekly_otp_hash,otp_expires_at,session_version').maybeSingle();
         if (!updateError && !updated) throw new Error('Weekly code changed during issuance; retry the request.');
-        if (updateError || !updated || updated.weekly_otp_hash !== otpHash || new Date(updated.otp_expires_at).getTime() !== expiresAt.getTime()) throw updateError || new Error('Weekly code update did not return the issued code.');
-        await sendStaffCode(String(staff.email), String(staff.full_name), code, expiresAt);
+        if (updateError || !updated || updated.weekly_otp_hash !== otpHash || new Date(updated.otp_expires_at).getTime() !== expiresAt.getTime() || Number(updated.session_version) !== nextSessionVersion) throw updateError || new Error('Weekly code update did not return the issued code.');
+        try {
+          await sendStaffCode(String(staff.email), String(staff.full_name), code, expiresAt);
+        } catch (deliveryError) {
+          const { data: rolledBack, error: rollbackError } = await supabase.from('terminal_staff').update({ weekly_otp_hash: staff.weekly_otp_hash, otp_expires_at: staff.otp_expires_at, session_version: currentSessionVersion }).eq('id', staff.id).eq('is_active', true).eq('session_version', nextSessionVersion).eq('weekly_otp_hash', otpHash).eq('otp_expires_at', expiresAt.toISOString()).select('id').maybeSingle();
+          if (rollbackError || !rolledBack) console.error('[login] unable to restore prior weekly code after delivery failure:', rollbackError || 'row changed before rollback');
+          throw deliveryError;
+        }
       });
     }
   } catch (error) {
@@ -221,7 +229,7 @@ export async function POST(req: NextRequest) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Staff authentication is not configured on the server.' }, { status: 503 });
   }
-  const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
+  const { data: registrars, error: staffError } = await supabase.from('terminal_staff').select('id,full_name,email,role,is_active,weekly_otp_hash,otp_expires_at,session_version').eq('role', 'Registrar').eq('is_active', true).gt('otp_expires_at', new Date(now).toISOString());
   if (staffError) {
     const lockedUntil = recordFailure(key, now);
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : NextResponse.json({ ok: false, error: 'Unable to verify staff access right now.' }, { status: 503 });
@@ -237,11 +245,11 @@ export async function POST(req: NextRequest) {
     return lockedUntil ? unauthorized(Math.ceil((lockedUntil - now) / 1000)) : unauthorized();
   }
   const staff = matchingStaff[0];
-  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('role', 'Registrar').eq('is_active', true).eq('weekly_otp_hash', staff.weekly_otp_hash).eq('otp_expires_at', staff.otp_expires_at).select('id').maybeSingle();
+  const { data: activeStaff, error: updateError } = await supabase.from('terminal_staff').update({ last_login_at: new Date(now).toISOString() }).eq('id', staff.id).eq('role', 'Registrar').eq('is_active', true).eq('weekly_otp_hash', staff.weekly_otp_hash).eq('otp_expires_at', staff.otp_expires_at).eq('session_version', staff.session_version ?? 1).select('id,session_version').maybeSingle();
   if (updateError) return NextResponse.json({ ok: false, error: 'Unable to complete staff sign-in. Please try again.' }, { status: 500 });
   if (!activeStaff) return NextResponse.json({ ok: false, error: 'Staff access code changed or is no longer active.' }, { status: 403 });
   attemptsByClient.delete(key);
-  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: 'Registrar' };
+  const identity = { staffId: String(staff.id), fullName: String(staff.full_name), email: String(staff.email), role: 'Registrar', sessionVersion: Number(activeStaff.session_version ?? 1) };
   const response = NextResponse.json({ ok: true, role: 'Registrar' });
   setSessionCookie(response, createStaffSession(identity, now));
   return response;

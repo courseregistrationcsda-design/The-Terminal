@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import type { NextRequest } from 'next/server';
-import { REGISTRAR_SESSION_COOKIE, verifyRegistrarSession } from '@/lib/registrarSession';
+import { STAFF_SESSION_COOKIE, verifyStaffSession } from '@/lib/staffAuth';
 
 export function isAuthorizedRegistrarRequest(
   request: Request | NextRequest,
@@ -17,6 +17,6 @@ export function isAuthorizedRegistrarRequest(
     }
   }
   const cookieHeader = request.headers.get('cookie') || '';
-  const cookie = cookieHeader.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${REGISTRAR_SESSION_COOKIE}=`))?.slice(REGISTRAR_SESSION_COOKIE.length + 1) || '';
-  return Boolean(verifyRegistrarSession(cookie));
+  const cookie = cookieHeader.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${STAFF_SESSION_COOKIE}=`))?.slice(STAFF_SESSION_COOKIE.length + 1) || '';
+  return Boolean(verifyStaffSession(cookie));
 }

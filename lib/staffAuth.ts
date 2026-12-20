@@ -8,6 +8,7 @@ export type StaffIdentity = {
   fullName: string;
   email: string;
   role: string;
+  sessionVersion?: number;
 };
 
 type StaffSessionPayload = StaffIdentity & { last_activity: number };
@@ -74,6 +75,7 @@ export function verifyStaffSession(token: string, now = Date.now()): StaffSessio
     if (typeof payload.fullName !== 'string' || typeof payload.email !== 'string' || typeof payload.role !== 'string') return null;
     if (!Number.isSafeInteger(payload.last_activity) || payload.last_activity > now + 30_000 || now - payload.last_activity > STAFF_SESSION_MAX_AGE_MS) return null;
     if (payload.staffId !== undefined && typeof payload.staffId !== 'string') return null;
+    if (payload.sessionVersion !== undefined && (!Number.isSafeInteger(payload.sessionVersion) || payload.sessionVersion < 1)) return null;
     return payload;
   } catch { return null; }
 }

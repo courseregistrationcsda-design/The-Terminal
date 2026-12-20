@@ -16,7 +16,7 @@ async function sign(payload: string, secret: string) {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))));
 }
 
-async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; expired: boolean }> {
+async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; expired: boolean; revoked?: boolean; verificationUnavailable?: boolean }> {
   const secret = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
   const token = request.cookies.get(REGISTRAR_SESSION_COOKIE)?.value || '';
   if (!secret || !token) return { valid: false, expired: false };
@@ -34,6 +34,23 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
     if (parsed.staffId !== undefined && typeof parsed.staffId !== 'string') return { valid: false, expired: false };
     if (!Number.isSafeInteger(lastActivity) || (lastActivity as number) > now + 30_000) return { valid: false, expired: false };
     if (now - (lastActivity as number) > REGISTRAR_SESSION_MAX_AGE_MS) return { valid: false, expired: true };
+    if (parsed.role !== 'Owner') {
+      if (typeof parsed.staffId !== 'string' || !Number.isSafeInteger(parsed.sessionVersion) || Number(parsed.sessionVersion) < 1) return { valid: false, expired: false, revoked: true };
+      const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !serviceKey) return { valid: false, expired: false, verificationUnavailable: true };
+      let response: Response;
+      try {
+        const url = `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/terminal_staff?id=eq.${encodeURIComponent(parsed.staffId)}&select=is_active,session_version`;
+        response = await fetch(url, { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, cache: 'no-store' });
+      } catch { return { valid: false, expired: false, verificationUnavailable: true }; }
+      if (!response.ok) return { valid: false, expired: false, verificationUnavailable: true };
+      let rows: Array<{ is_active?: unknown; session_version?: unknown }>;
+      try { rows = await response.json() as Array<{ is_active?: unknown; session_version?: unknown }>; }
+      catch { return { valid: false, expired: false, verificationUnavailable: true }; }
+      const staff = Array.isArray(rows) ? rows[0] : undefined;
+      if (!staff || staff.is_active !== true || Number(staff.session_version) !== Number(parsed.sessionVersion)) return { valid: false, expired: false, revoked: true };
+    }
     return { valid: true, expired: false };
   } catch { return { valid: false, expired: false }; }
 }
@@ -49,9 +66,12 @@ export async function middleware(req: NextRequest) {
   }
   if (pathname === '/login') return NextResponse.next();
   if (pathname.startsWith('/api/')) {
-    return NextResponse.json({ error: session.expired ? SESSION_TIMEOUT_MESSAGE : 'Unauthorized — registrar login required.' }, { status: 401 });
+    if (pathname === '/api/session' && session.revoked) return NextResponse.next();
+    if (session.verificationUnavailable) return NextResponse.json({ error: 'Session verification is temporarily unavailable.' }, { status: 503 });
+    return NextResponse.json({ error: session.revoked ? 'Session revoked.' : session.expired ? SESSION_TIMEOUT_MESSAGE : 'Unauthorized — registrar login required.' }, { status: 401 });
   }
-  return NextResponse.redirect(new URL(session.expired ? '/login?reason=timeout' : '/login', req.url));
+  const reason = session.verificationUnavailable ? 'verification' : session.revoked ? 'revoked' : session.expired ? 'timeout' : '';
+  return NextResponse.redirect(new URL(reason ? `/login?reason=${reason}` : '/login', req.url));
 }
 
 export const config = { matcher: ['/((?!.*\\.).*)', '/api/:path*', '/sw.js', '/manifest.json', '/csda2027.webp'] };
