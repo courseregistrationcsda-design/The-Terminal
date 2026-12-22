@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.21',
-  summary: 'Added server-verified staff attribution and an audit trail for submission status changes, Registrar Notes, and sent email replies.'
+  version: '2.8.23',
+  summary: 'Added personalized one-tap registrar replies, Philippine mobile quick actions, and optional auto-advance triage.'
 };

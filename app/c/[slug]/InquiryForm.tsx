@@ -10,11 +10,12 @@ export default function InquiryForm({ program }: { program: string }) {
   const [channel, setChannel] = useState('facebook');
   const [poster, setPoster] = useState('');
   const submitting = useRef(false);
+  const pendingReference = useRef('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setChannel(params.get('channel')?.trim() || 'facebook');
-    setPoster(params.get('poster')?.trim() || '');
+    setPoster(params.get('poster')?.trim() || params.get('img')?.trim() || '');
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -34,6 +35,10 @@ export default function InquiryForm({ program }: { program: string }) {
     submitting.current = true;
     setState('Submitting');
     setMessage('Sending your inquiry…');
+    if (!pendingReference.current) {
+      const bytes = crypto.getRandomValues(new Uint8Array(4));
+      pendingReference.current = `CSDA-2027-${Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+    }
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 5000);
     try {
@@ -41,7 +46,7 @@ export default function InquiryForm({ program }: { program: string }) {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({ fullName, email, phone, question, channel, poster, program }),
+        body: JSON.stringify({ fullName, email, phone, question, channel, poster, program, reference: pendingReference.current }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -51,6 +56,7 @@ export default function InquiryForm({ program }: { program: string }) {
       }
       setState('Success');
       setMessage('Thank you! Your inquiry has been sent to our team.');
+      pendingReference.current = '';
       form.reset();
     } catch (error) {
       setState('NetworkTimeout');

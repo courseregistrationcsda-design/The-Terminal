@@ -1,5 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { createHmac } from 'node:crypto';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { sendSubmissionPushAlert } from '@/lib/webPush';
 import nodemailer from 'nodemailer';
 import { normalizeSubmission } from '@/lib/submissions';
 
@@ -13,8 +15,8 @@ const APPROVED_SOURCE_EMAILS = new Set([
   'horizonenrollments.csda@gmail.com',
 ]);
 
-function jsonWithCors(body: unknown, status: number) {
-  return NextResponse.json(body, { status, headers: CORS_HEADERS });
+function jsonWithCors(body: unknown, status: number, extraHeaders: Record<string, string> = {}) {
+  return NextResponse.json(body, { status, headers: { ...CORS_HEADERS, ...extraHeaders } });
 }
 
 export async function OPTIONS() {
@@ -57,10 +59,40 @@ export async function POST(req: NextRequest) {
     return jsonWithCors({ error: 'Unverified source' }, 403);
   }
 
+  const retryReference = String(payload.reference_id || payload.referenceId || '').trim();
+  if (incomingAppId === 'csda-links' && /^CSDA-2027-[A-F0-9]{8}$/i.test(retryReference)) {
+    const { data: existing, error: existingError } = await supabase.from('submissions')
+      .select('id').eq('app_id', 'csda-links').eq('raw_payload->>reference_id', retryReference).maybeSingle();
+    if (existingError) return jsonWithCors({ error: 'Unable to verify inquiry retry.' }, 500);
+    if (existing) return jsonWithCors({ ok: true, id: existing.id, reference_id: retryReference, duplicate: true }, 200);
+  }
+
+  const rateWindowSeconds = Math.min(3600, Math.max(1, Number(process.env.TERMINAL_CATCH_RATE_LIMIT_WINDOW_SECONDS) || 60));
+  const rateLimit = Math.min(10_000, Math.max(1, Number(process.env.TERMINAL_CATCH_RATE_LIMIT_MAX) || 20));
+  const clientAddress = req.headers.get('x-real-ip')?.trim()
+    || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+    || 'unknown-client';
+  const rateKeySecret = process.env.TERMINAL_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!rateKeySecret) return jsonWithCors({ error: 'Intake rate limiting is not configured.' }, 503);
+  const rateBucket = createHmac('sha256', rateKeySecret).update(`${clientAddress}|${incomingAppId || 'unknown'}`).digest('hex');
+  const { data: withinLimit, error: rateLimitError } = await supabase.rpc('claim_terminal_push_rate_limit', {
+    p_bucket_key: rateBucket,
+    p_window_seconds: rateWindowSeconds,
+    p_limit: rateLimit,
+  });
+  if (rateLimitError) {
+    console.error('[catch] intake rate-limit check failed:', rateLimitError.message);
+    return jsonWithCors({ error: 'Intake protection is temporarily unavailable.' }, 503);
+  }
+  if (withinLimit !== true) return jsonWithCors({ error: 'Too many submissions. Please try again shortly.' }, 429, { 'Retry-After': String(rateWindowSeconds) });
+
   payload.app_id = incomingAppId || 'unknown';
   const submission = normalizeSubmission(payload);
   const { data, error } = await supabase.from('submissions').insert(submission).select('id').single();
   if (error) return jsonWithCors({ error: error.message }, 400);
+  // Next's after() keeps dispatch outside the webhook response path. The push helper
+  // catches configuration, database, and delivery failures so intake is unaffected.
+  after(async () => { await sendSubmissionPushAlert(); });
 
   const normalizedClientEmail = String(payload.email || payload.contact_email || payload.client_email || payload.parentEmail || '').trim().toLowerCase();
   const referenceId = String(payload.reference_id || payload.referenceId || data.id);

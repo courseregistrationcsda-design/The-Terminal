@@ -34,6 +34,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copyStates, setCopyStates] = useState<Record<number, 'sending' | 'sent' | 'error'>>({});
+  const copyIdempotencyKeys = useRef<Record<number, string>>({});
   const streamRef = useRef<MediaStream | null>(null);
   const vaultSectionRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -147,7 +148,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     setPayments(Array.isArray(paymentResult.payments) ? paymentResult.payments : []);
     setVersions(Array.isArray(paymentResult.scheduleVersions) ? paymentResult.scheduleVersions : []);
     setAudits(Array.isArray(auditResult.audits) ? auditResult.audits : []);
-    if (auditResult.warning) setError(auditResult.warning);
+    if (typeof auditResult.warning === 'string') setError(auditResult.warning);
   }
 
   async function logAction(actionType: 'VAULT_OPEN' | 'PRINT_VERSION', selfieOverride?: File | null) {
@@ -162,7 +163,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     const response = await fetch('/api/vault-audit', { method: 'POST', body, headers: { 'x-client-user-agent': navigator.userAgent } });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Unable to record vault access.');
-    if (result.warning) setError(result.warning);
+    if (typeof result.warning === 'string') setError(result.warning);
     return result.audit as AuditRow;
   }
 
@@ -208,7 +209,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
       onVerificationChange?.(true);
       if (!sessionAuditIds.current.has(String(submissionId))) {
         sessionAuditIds.current.add(String(submissionId));
-        void fetch('/api/vault-audit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ submission_id: submissionId, reference_id: referenceId, registrar_name: session.registrarName, action_type: 'VAULT_OPEN_SESSION', selfie_path: session.selfiePath, selfie_url: session.selfieUrl }) }).then(async response => { const result = await response.json().catch(() => ({})); if (!response.ok) setError(result.error || 'Unable to record vault session activity.'); else if (result.warning) setError(result.warning); }).catch(() => setError('Unable to record vault session activity.'));
+        void fetch('/api/vault-audit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ submission_id: submissionId, reference_id: referenceId, registrar_name: session.registrarName, action_type: 'VAULT_OPEN_SESSION', selfie_path: session.selfiePath, selfie_url: session.selfieUrl }) }).catch(() => undefined);
       }
       setOpen(true);
       try { await refreshVault(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load vault.'); }
@@ -251,6 +252,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     if (!parentEmail || copyStates[version.version_number] === 'sending') return;
     setCopyStates((current) => ({ ...current, [version.version_number]: 'sending' }));
     setError('');
+    const idempotencyKey = copyIdempotencyKeys.current[version.version_number] || (copyIdempotencyKeys.current[version.version_number] = crypto.randomUUID());
     try {
       const threadResponse = await fetch(`/api/sync-emails?submissionId=${encodeURIComponent(submissionId)}`);
       const threadResult = await threadResponse.json().catch(() => ({}));
@@ -262,10 +264,15 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
       const schedule = (version.schedule_snapshot || []).map((stage) => `${stage.stage}: ${stage.dueDate || '—'} · ${stage.share} · ${money(Number(stage.paidAmount ?? stage.amountDue))} · ${stage.status || 'UNPAID'}${stage.orReference ? ` · OR ${stage.orReference}` : ''}`).join('\\n');
       const subject = /^Re:/i.test(originalSubject) ? originalSubject : `Re: ${originalSubject}`;
       const body = `Payment schedule copy for ${studentName || 'student'} (Ref ${referenceId})\\n${version.version_label}\\nNet total: ${money(Number(version.net_total))}\\nTotal paid: ${money(Number(version.total_paid))}\\nBalance due: ${money(Number(version.balance_due))}\\n\\n${schedule}`;
-      const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: parentEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body }) });
+      const response = await fetch('/api/send-email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idempotencyKey, to: parentEmail, subject, rootSubject: originalSubject, submissionId, threadLocked: true, in_reply_to: latest.message_id, references: ordered.map((email: any) => email.message_id).filter(Boolean), body }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Unable to send copy in the existing thread.');
+      if (!response.ok || response.status === 202 || result.retrySameKey) {
+        if (response.status === 409) delete copyIdempotencyKeys.current[version.version_number];
+        throw new Error(result.warning || result.error || 'Email delivery is not confirmed yet; retry with the same key.');
+      }
       setCopyStates((current) => ({ ...current, [version.version_number]: 'sent' }));
+      delete copyIdempotencyKeys.current[version.version_number];
+      if (typeof result.warning === 'string') setError(result.warning);
       await refreshVault();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to send schedule copy.');

@@ -120,8 +120,8 @@ export async function POST(request: NextRequest) {
   const notes = textField(fields.notes);
   const amount = typeof fields.amount === 'number' || typeof fields.amount === 'string' ? Number(fields.amount) : NaN;
   const boundedAuditValues = paymentAuditSummary(Number.isFinite(amount) ? amount : 0, suppliedMethod, suppliedReference);
-  const method = boundedAuditValues.method;
-  const or_reference = boundedAuditValues.reference;
+  const method = suppliedMethod;
+  const or_reference = suppliedReference;
 
   if (!submission_id) return errorResponse('submission_id is required.', 400);
   if (!reference_id) return errorResponse('reference_id is required.', 400);
@@ -195,7 +195,7 @@ export async function POST(request: NextRequest) {
     if (recordError?.code === '23505') return errorResponse('Duplicate OR / Bank Reference # — this payment reference has already been recorded.', 409);
     return errorResponse(recordError?.message?.includes('Submission not found') ? 'Submission not found.' : 'Unable to atomically record payment and schedule.', recordError?.message?.includes('Submission not found') ? 404 : 500);
   }
-  return NextResponse.json(recorded, { status: 201 });
+  return NextResponse.json({ ...recorded, audit_summary: boundedAuditValues.summary }, { status: 201 });
 }
 
 export async function PATCH(request: NextRequest) {

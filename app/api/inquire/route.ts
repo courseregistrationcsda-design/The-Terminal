@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const inquiryRateWindowMs = 10 * 60 * 1000;
+const inquiryRateLimit = 5;
+const inquiryRateBuckets = new Map<string, number[]>();
 
 function referenceId() {
   const bytes = crypto.getRandomValues(new Uint8Array(4));
@@ -8,6 +11,17 @@ function referenceId() {
 }
 
 export async function POST(request: NextRequest) {
+  const ip = request.headers.get('x-real-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const now = Date.now();
+  const recent = (inquiryRateBuckets.get(ip) || []).filter(timestamp => now - timestamp < inquiryRateWindowMs);
+  if (inquiryRateBuckets.size > 10000) {
+    for (const [key, timestamps] of inquiryRateBuckets) {
+      if (!timestamps.some(timestamp => now - timestamp < inquiryRateWindowMs)) inquiryRateBuckets.delete(key);
+    }
+  }
+  if (recent.length >= inquiryRateLimit) return NextResponse.json({ error: 'Too many inquiries. Please try again in a few minutes.' }, { status: 429, headers: { 'Retry-After': '600' } });
+  recent.push(now);
+  inquiryRateBuckets.set(ip, recent);
   let body: Record<string, unknown>;
   try {
     const parsed = await request.json();
@@ -31,7 +45,8 @@ export async function POST(request: NextRequest) {
   if (phone.length > 40) return NextResponse.json({ error: 'Enter a valid mobile number.' }, { status: 400 });
   if (!question || question.length > 3000) return NextResponse.json({ error: 'Enter your question or course interest.' }, { status: 400 });
 
-  const reference = referenceId();
+  const suppliedReference = typeof body.reference === 'string' ? body.reference.trim().toUpperCase() : '';
+  const reference = /^CSDA-2027-[A-F0-9]{8}$/.test(suppliedReference) ? suppliedReference : referenceId();
   if (process.env.NODE_ENV === 'test') {
     return NextResponse.json({ ok: true, reference_id: reference, isolated: true }, { status: 201 });
   }

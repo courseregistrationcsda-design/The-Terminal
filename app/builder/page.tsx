@@ -6,7 +6,7 @@ type RegisteredApp = { id: string; app_id: string; display_name: string; is_acti
 type BuilderState = 'Idle' | 'UploadingPoster' | 'ReadyToCopy' | 'Copied' | 'UploadError';
 const CHANNELS = ['Facebook', 'Instagram', 'TikTok', 'Messenger'] as const;
 const DEFAULT_POSTER = '/og-csda-default.jpg';
-const BASE_URL = 'https://vercel.app';
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://theterminal-lake.vercel.app';
 
 export default function SocialLinkBuilder() {
   const [apps, setApps] = useState<RegisteredApp[]>([]);
@@ -85,7 +85,7 @@ export default function SocialLinkBuilder() {
 
   const buttonClass = 'inline-flex min-h-12 items-center justify-center rounded-xl px-4 py-3 text-sm font-bold transition focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60';
   return (
-    <main className="min-h-dvh w-full overflow-x-hidden bg-[#FAF9F6] px-4 py-6 text-[#1E293B] sm:px-6 sm:py-10">
+    <main className="min-h-dvh w-full overflow-x-hidden bg-[#F8FAFC] px-4 py-6 text-[#1E293B] sm:px-6 sm:py-10">
       <div className="mx-auto w-full max-w-6xl">
         <header className="mb-6 sm:mb-8">
           <p className="text-xs font-bold uppercase tracking-[.16em] text-[#0F766E]">CSDA · Social publishing</p>

@@ -23,21 +23,17 @@ function safeSegment(value: string) {
 }
 
 async function reconcileVaultAuditRow(row: any) {
-  if (!row.audit_event_id || !row.audit_note_line || !row.audit_actor_name || !row.audit_actor_role) return null;
-  const { data: completed, error: readError } = await supabase.from('submission_vault_audit_sync')
-    .select('audit_event_id').eq('audit_event_id', row.audit_event_id).maybeSingle();
-  if (readError) return readError;
-  if (completed) return null;
   const event = { id: row.audit_event_id, at: row.accessed_at, actorName: row.audit_actor_name, actorRole: row.audit_actor_role, action: 'note', summary: 'Registrar Note updated with verified vault access activity' };
-  const { error } = await supabase.rpc('update_submission_with_audit', {
+  const { data, error } = await supabase.rpc('update_submission_with_audit', {
     p_submission_id: row.submission_id,
     p_values: { __append_registrar_note: row.audit_note_line },
     p_audit_entries: [event],
     p_actor_label: `${row.audit_actor_name} · ${row.audit_actor_role}`,
   });
   if (error) return error;
-  const { error: markerError } = await supabase.from('submission_vault_audit_sync')
-    .upsert({ audit_event_id: row.audit_event_id, completed_at: new Date().toISOString() }, { onConflict: 'audit_event_id', ignoreDuplicates: true });
+  if (!Array.isArray(data) || data.length === 0) return new Error('Submission not found while reconciling vault audit.');
+  const { error: markerError } = await supabase.from('submission_vault_audits')
+    .update({ audit_completed_at: new Date().toISOString() }).eq('id', row.id);
   return markerError || null;
 }
 
@@ -47,28 +43,18 @@ export async function GET(request: NextRequest) {
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return responseError('submissionId is required', 400);
-  const { data: vaultRows, error: vaultRowsError } = await supabase.from('submission_vault_audits').select('*')
-    .eq('submission_id', submissionId).order('accessed_at', { ascending: false });
-  if (vaultRowsError) return responseError('Unable to check pending registrar audit records.', 500);
-  const eventIds = (vaultRows || []).map((row: any) => row.audit_event_id).filter(Boolean);
-  const { data: completedRows, error: syncReadError } = eventIds.length
-    ? await supabase.from('submission_vault_audit_sync').select('audit_event_id').in('audit_event_id', eventIds)
-    : { data: [], error: null };
-  if (syncReadError) return responseError('Unable to check pending registrar audit records.', 500);
-  const completedIds = new Set((completedRows || []).map((row: any) => row.audit_event_id));
-  const pending = (vaultRows || []).filter((row: any) => row.audit_event_id && row.audit_note_line && row.audit_actor_name && row.audit_actor_role && !completedIds.has(row.audit_event_id));
-  let reconciliationWarning = pending.length > 20 ? 'Some vault activity entries remain queued for reconciliation.' : '';
-  for (const row of pending.slice(0, 20)) {
+  const { data: pending, error: pendingError } = await supabase.from('submission_vault_audits').select('*')
+    .eq('submission_id', submissionId).is('audit_completed_at', null).not('audit_event_id', 'is', null).not('audit_note_line', 'is', null).not('audit_actor_name', 'is', null).not('audit_actor_role', 'is', null).order('accessed_at', { ascending: true }).limit(10);
+  if (pendingError) return responseError('Unable to check pending registrar audit records.', 500);
+  let reconciliationPending = false;
+  for (const row of pending || []) {
     const reconcileError = await reconcileVaultAuditRow(row);
-    if (reconcileError) {
-      console.error('Vault audit reconciliation remains pending:', reconcileError);
-      reconciliationWarning = 'Some vault activity entries remain pending reconciliation.';
-    }
+    if (reconcileError) { reconciliationPending = true; console.error('Vault audit reconciliation remains pending:', reconcileError); }
   }
   const { data, error } = await supabase.from('submission_vault_audits')
     .select('*').eq('submission_id', submissionId).order('accessed_at', { ascending: false });
   if (error) return responseError('Unable to retrieve registrar access history.', 500);
-  return NextResponse.json({ audits: data ?? [], ...(reconciliationWarning ? { warning: reconciliationWarning } : {}) });
+  return NextResponse.json({ audits: data ?? [], ...(reconciliationPending ? { warning: 'Some access events remain pending in the activity trail and will be retried.' } : {}) });
 }
 
 export async function POST(request: NextRequest) {
@@ -92,7 +78,7 @@ export async function POST(request: NextRequest) {
     const accessed_at = new Date().toISOString();
     const auditLine = `[${accessed_at.slice(0, 16).replace('T', ' ')}] VAULT ACCESS (SESSION): Opened by ${registrar_name} [15m Verified Session]`;
     const { data: insertedRow, error: insertError } = await supabase.from('submission_vault_audits').insert({
-      submission_id, reference_id, registrar_name, action_type, selfie_path, selfie_url,
+      submission_id, reference_id, registrar_name, action_type: action_type === 'VAULT_OPEN_SESSION' ? 'VAULT_OPEN' : action_type, selfie_path, selfie_url,
       user_agent: request.headers.get('user-agent') || '', accessed_at,
       audit_event_id: crypto.randomUUID(), audit_note_line: auditLine,
       audit_actor_name: auth.session.fullName, audit_actor_role: auth.session.role,

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { loadCsdaComplianceDocument } from '@/lib/csdaComplianceDocs';
+import InteractiveUserGuide from '@/components/operations/InteractiveUserGuide';
 import type { ComplianceDocument, ComplianceSection } from '@/lib/csdaComplianceTypes';
 
 const COMPLIANCE_DOCUMENT_CATALOG = [
@@ -282,7 +283,7 @@ export default function OperationsWorkspace({
     </section>
   </div> : null;
 
-  return <><div ref={workspaceRef} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  return <><div className="mb-4 hidden md:block"><InteractiveUserGuide/></div><div ref={workspaceRef} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       <header className="border-b border-slate-100 pb-3">
         <h2 className="text-sm font-semibold text-slate-900">Philippine DPA (RA 10173) Disclosures</h2>

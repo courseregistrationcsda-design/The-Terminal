@@ -22,19 +22,19 @@ async function getApp(slug: string) {
 
 function publicBaseUrl() {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (!configured) return 'https://vercel.app';
+  if (!configured) return 'https://theterminal-lake.vercel.app';
   try {
     const parsed = new URL(configured);
-    if (parsed.protocol !== 'https:') return 'https://vercel.app';
+    if (parsed.protocol !== 'https:') return 'https://theterminal-lake.vercel.app';
     return parsed.origin;
   } catch {
-    return 'https://vercel.app';
+    return 'https://theterminal-lake.vercel.app';
   }
 }
 
 export async function generateMetadata({ params, searchParams }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ img?: string | string[] }>;
+  searchParams: Promise<{ img?: string | string[]; poster?: string | string[] }>;
 }): Promise<Metadata> {
   const { slug } = await params;
   const query = await searchParams;
@@ -43,7 +43,8 @@ export async function generateMetadata({ params, searchParams }: {
   const description = DEFAULT_DESCRIPTION;
   const base = publicBaseUrl();
   const path = `/c/${encodeURIComponent(slug)}`;
-  const imageParam = Array.isArray(query.img) ? query.img[0] : query.img;
+  const requestedImage = query.poster ?? query.img;
+  const imageParam = Array.isArray(requestedImage) ? requestedImage[0] : requestedImage;
   let image = `${base}${DEFAULT_IMAGE}`;
   if (imageParam) {
     try {
@@ -73,7 +74,7 @@ export default async function InquiryPage({ params }: { params: Promise<{ slug: 
   const app = await getApp(slug);
   const title = app?.display_name || 'CSDA Baguio';
   return (
-    <main className="min-h-dvh w-full overflow-x-hidden bg-[#FAF9F6] px-4 py-8 text-[#1E293B] sm:px-6 sm:py-12">
+    <main className="min-h-dvh w-full overflow-x-hidden bg-[#F8FAFC] px-4 py-8 text-[#1E293B] sm:px-6 sm:py-12">
       <div className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col justify-center">
         <header className="mb-6 text-center sm:mb-8">
           <p className="text-sm font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
