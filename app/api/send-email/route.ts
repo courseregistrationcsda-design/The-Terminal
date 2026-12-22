@@ -106,9 +106,9 @@ export async function POST(request: NextRequest) {
     if (!thread || !event || !thread.submission_id || !event.id) return { threadError: new Error('Outbound recovery payload is incomplete.') };
     if (!isDurable) {
       const { data: attempt, error: durableError } = await database.from('submission_email_send_attempts')
-        .update({ state: 'sent', response: { messageId: thread.message_id, subject: thread.subject, warning: 'Email delivered; conversation and activity records are being reconciled.' }, outbound_payload: payload, updated_at: new Date().toISOString() })
+        .update({ state: 'sent', response: { messageId: thread.message_id, subject: thread.subject, warning: 'Email delivered; conversation and activity records are being reconciled.' }, outbound_payload: payload, sent_at: thread.sent_at, message_id: thread.message_id, updated_at: new Date().toISOString() })
         .eq('idempotency_key', attemptKey).select('idempotency_key').maybeSingle();
-      if (durableError || !attempt) return { threadError: durableError || new Error('Unable to persist outbound recovery record.'), auditEntryId: event.id };
+      if (durableError || !attempt) console.error('Email delivered; send-state persistence remains pending:', durableError || 'Attempt row not found.');
     }
     const { error: threadError } = await database.from('submission_emails')
       .upsert(thread, { onConflict: 'audit_entry_id' }).select('id').maybeSingle();
@@ -123,6 +123,17 @@ export async function POST(request: NextRequest) {
     const { error: markerError } = await database.from('submission_emails')
       .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', event.id);
     if (markerError) return { auditError: markerError, auditEntryId: event.id };
+    const { error: finishError } = await database.rpc('finish_submission_email_send', {
+      p_idempotency_key: attemptKey,
+      p_state: 'sent',
+      p_response: { messageId: thread.message_id, subject: thread.subject },
+      p_sent_at: thread.sent_at,
+      p_message_id: thread.message_id,
+    });
+    if (finishError) {
+      console.error('Outbound records saved; send-state reconciliation remains pending:', finishError);
+      return { auditEntryId: event.id };
+    }
     const { error: clearError } = await database.from('submission_email_send_attempts')
       .update({ outbound_payload: null, updated_at: new Date().toISOString() }).eq('idempotency_key', attemptKey);
     if (clearError) console.error('Outbound records saved; recovery marker could not be cleared:', clearError);
@@ -134,6 +145,10 @@ export async function POST(request: NextRequest) {
     if (!outboundRecoveryPayload) return { threadError: new Error('Outbound delivery intent is missing.') };
     const payload = { ...outboundRecoveryPayload, thread: { ...outboundRecoveryPayload.thread, message_id: messageId } };
     outboundRecoveryPayload = payload;
+    const { error: deliveryMarkerError } = await database.from('submission_email_send_attempts')
+      .update({ message_id: messageId, sent_at: payload.thread.sent_at, outbound_payload: payload, updated_at: new Date().toISOString() })
+      .eq('idempotency_key', idempotencyKey);
+    if (deliveryMarkerError) console.error('Email delivered; recovery message marker could not be persisted:', deliveryMarkerError);
     const firstAttempt = await persistOutboundPayload(payload, idempotencyKey, false, database);
     if (!firstAttempt.threadError && !firstAttempt.auditError) return firstAttempt;
     // The first four-second signal may have expired; make one fresh bounded recovery attempt.
@@ -142,32 +157,46 @@ export async function POST(request: NextRequest) {
 
   const reconcilePendingEmailAudit = async (targetSubmissionId: string, database = createBoundedPersistenceClient(AbortSignal.timeout(4000))) => {
     const { data: attempts, error: attemptsError } = await database.from('submission_email_send_attempts')
-      .select('idempotency_key,outbound_payload').eq('submission_id', targetSubmissionId)
-      .eq('state', 'sent').not('outbound_payload', 'is', null).order('updated_at', { ascending: true }).limit(2);
+      .select('idempotency_key,outbound_payload,message_id,sent_at,actor_name,actor_role,email_subject,recipient_email')
+      .eq('submission_id', targetSubmissionId)
+      .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null),and(state.eq.sent,message_id.not.is.null)')
+      .order('updated_at', { ascending: true }).limit(10);
     if (attemptsError) throw attemptsError;
     for (const attempt of attempts || []) {
-      const recovered = await persistOutboundPayload(attempt.outbound_payload, attempt.idempotency_key, true, database);
+      const payload = attempt.outbound_payload || {
+        thread: { submission_id: targetSubmissionId, direction: 'outbound', sender_email: 'courseregistration.csda@gmail.com', recipient_email: attempt.recipient_email, subject: attempt.email_subject, body: '', message_id: attempt.message_id, sent_at: attempt.sent_at || new Date().toISOString(), audit_entry_id: attempt.idempotency_key, audit_actor_name: attempt.actor_name || 'Unknown staff', audit_actor_role: attempt.actor_role || 'Unknown role', audit_completed_at: null },
+        auditEntry: { id: attempt.idempotency_key, at: attempt.sent_at, actorName: attempt.actor_name || 'Unknown staff', actorRole: attempt.actor_role || 'Unknown role', action: 'email', summary: `Sent email reply: \"${String(attempt.email_subject || '').slice(0, 220)}\"` },
+      };
+      const recoveredPayload = { ...payload, thread: { ...payload.thread, message_id: attempt.message_id || payload.thread.message_id, sent_at: attempt.sent_at || payload.thread.sent_at } };
+      const recovered = await persistOutboundPayload(recoveredPayload, attempt.idempotency_key, true, database);
       if (recovered.threadError || recovered.auditError) throw recovered.threadError || recovered.auditError;
     }
     const { data: pending, error: queryError } = await database.from('submission_emails')
-      .select('audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
+      .select('id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
       .eq('submission_id', targetSubmissionId).eq('direction', 'outbound')
       .not('audit_entry_id', 'is', null).is('audit_completed_at', null)
-      .order('sent_at', { ascending: true }).limit(3);
+      .order('audit_reconcile_after', { ascending: true, nullsFirst: true })
+      .order('sent_at', { ascending: true }).limit(10);
     if (queryError) throw queryError;
     for (const message of pending || []) {
       if (!message.audit_entry_id) continue;
       const name = message.audit_actor_name || 'Unknown staff';
       const role = message.audit_actor_role || 'Unknown role';
-      const event = { id: message.audit_entry_id, at: message.sent_at, actorName: name, actorRole: role, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 240)}"`.slice(0, 240) };
+      const event = { id: message.audit_entry_id, at: message.sent_at || new Date().toISOString(), actorName: name, actorRole: role, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 240)}"`.slice(0, 240) };
       const { data, error } = await database.rpc('update_submission_with_audit', {
         p_submission_id: targetSubmissionId, p_values: {}, p_audit_entries: [event],
         p_actor_label: `${name} · ${role}`,
       });
-      if (error || !Array.isArray(data) || data.length === 0) throw error || new Error('Submission missing while reconciling email audit.');
+      if (error || !Array.isArray(data) || data.length === 0) {
+        await database.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+        throw error || new Error('Submission missing while reconciling email audit.');
+      }
       const { error: completionError } = await database.from('submission_emails')
         .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
-      if (completionError) throw completionError;
+      if (completionError) {
+        await database.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+        throw completionError;
+      }
     }
   };
 
@@ -273,16 +302,22 @@ export async function POST(request: NextRequest) {
     p_request_fingerprint: fingerprint,
     p_actor_name: session.fullName,
     p_actor_role: session.role,
+    p_email_subject: subject,
+    p_recipient_email: to,
   });
   if (claimError || !claim) return NextResponse.json({ ok: false, error: 'Unable to reserve this email send safely.' }, { status: 503 });
   if (!claim.claimed) {
     if (claim.state === 'conflict') return NextResponse.json({ ok: false, error: 'This idempotency key was already used for different email content. Start a new send attempt.' }, { status: 409 });
-    if (claim.state === 'sent') return NextResponse.json({ ok: true, ...(claim.response || {}), subject, warning: claim.response?.warning });
+    if (claim.state === 'sent') {
+      try { await reconcilePendingEmailAudit(submissionId); }
+      catch (error) { console.error('Previously delivered email reconciliation remains pending:', error); }
+      return NextResponse.json({ ok: true, ...(claim.response || {}), subject, warning: claim.response?.warning });
+    }
     return NextResponse.json({ ok: true, retrySameKey: true, warning: 'A send attempt with this key is already in progress or has uncertain delivery. No duplicate was sent; check the thread before retrying.' }, { status: 202 });
   }
   const finishSend = async (state: 'sent' | 'failed' | 'uncertain', response: Record<string, unknown>, database = createBoundedPersistenceClient(AbortSignal.timeout(4000))) => {
     try {
-      const { error } = await database.rpc('finish_submission_email_send', { p_idempotency_key: idempotencyKey, p_state: state, p_response: response });
+      const { error } = await database.rpc('finish_submission_email_send', { p_idempotency_key: idempotencyKey, p_state: state, p_response: response, p_sent_at: null, p_message_id: null });
       if (error) console.error(`Unable to persist outbound email attempt state ${state}:`, error);
       return error;
     } catch (error) {

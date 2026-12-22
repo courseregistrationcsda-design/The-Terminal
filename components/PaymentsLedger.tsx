@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { proofFromSessionStorage } from '@/lib/vaultProof';
+import { proofFromSessionStorage } from '@/lib/vaultProofClient';
 import { recalculateRemainingSchedule, type ScheduleTranche } from '@/lib/scheduleCascade';
 
 type PaymentRow = {

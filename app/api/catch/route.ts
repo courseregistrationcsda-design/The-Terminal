@@ -59,6 +59,14 @@ export async function POST(req: NextRequest) {
     return jsonWithCors({ error: 'Unverified source' }, 403);
   }
 
+  const retryReference = String(payload.reference_id || payload.referenceId || '').trim();
+  if (incomingAppId === 'csda-links' && /^CSDA-2027-[A-F0-9]{8}$/i.test(retryReference)) {
+    const { data: existing, error: existingError } = await supabase.from('submissions')
+      .select('id').eq('app_id', 'csda-links').eq('raw_payload->>reference_id', retryReference).maybeSingle();
+    if (existingError) return jsonWithCors({ error: 'Unable to verify inquiry retry.' }, 500);
+    if (existing) return jsonWithCors({ ok: true, id: existing.id, reference_id: retryReference, duplicate: true }, 200);
+  }
+
   const rateWindowSeconds = Math.min(3600, Math.max(1, Number(process.env.TERMINAL_CATCH_RATE_LIMIT_WINDOW_SECONDS) || 60));
   const rateLimit = Math.min(10_000, Math.max(1, Number(process.env.TERMINAL_CATCH_RATE_LIMIT_MAX) || 20));
   const clientAddress = req.headers.get('x-real-ip')?.trim()

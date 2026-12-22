@@ -171,17 +171,17 @@ BEGIN
     v_assignments := concat_ws(', ', nullif(v_assignments, ''), 'registrar_notes = ($1).registrar_notes');
   END IF;
 
-  SELECT coalesce(jsonb_agg(to_jsonb(audit_event) ORDER BY audit_event.at, audit_event.id), '[]'::jsonb)
+  SELECT coalesce(jsonb_agg(to_jsonb(audit_event) ORDER BY audit_event.at, audit_event.event_order), '[]'::jsonb)
   INTO v_audit_log
   FROM (
-    SELECT id, at, actor_name AS "actorName", actor_role AS "actorRole", action, summary
+    SELECT id, at, event_order, actor_name AS "actorName", actor_role AS "actorRole", action, summary
     FROM public.submission_audit_events
     WHERE submission_id = p_submission_id
-    ORDER BY at DESC, id DESC LIMIT 200
+    ORDER BY at DESC, event_order DESC LIMIT 200
   ) audit_event;
   SELECT actor_name || ' · ' || actor_role INTO v_last_updated_by
   FROM public.submission_audit_events WHERE submission_id = p_submission_id
-  ORDER BY at DESC, id DESC LIMIT 1;
+  ORDER BY at DESC, event_order DESC LIMIT 1;
 
   RETURN QUERY EXECUTE format(
     'UPDATE public.submissions AS s SET %saudit_log = $2, last_updated_by = coalesce($3, s.last_updated_by) WHERE s.id = $4 RETURNING s.*',
