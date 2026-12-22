@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { proofFromSessionStorage } from '@/lib/vaultProof';
+import { proofFromSessionStorage } from '@/lib/vaultProofClient';
 
 type Submission = Record<string, any>;
 type Props = { submission: Submission; confirmedPaymentCount: number; standardRate?: number; totalPaid?: number; selfieVerified?: boolean; onRequireSelfieVerification?: () => void; onSubmissionChange: (values: Partial<Submission>) => void };

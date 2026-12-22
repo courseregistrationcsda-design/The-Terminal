@@ -147,6 +147,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     setPayments(Array.isArray(paymentResult.payments) ? paymentResult.payments : []);
     setVersions(Array.isArray(paymentResult.scheduleVersions) ? paymentResult.scheduleVersions : []);
     setAudits(Array.isArray(auditResult.audits) ? auditResult.audits : []);
+    if (auditResult.warning) setError(auditResult.warning);
   }
 
   async function logAction(actionType: 'VAULT_OPEN' | 'PRINT_VERSION', selfieOverride?: File | null) {
@@ -161,6 +162,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     const response = await fetch('/api/vault-audit', { method: 'POST', body, headers: { 'x-client-user-agent': navigator.userAgent } });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Unable to record vault access.');
+    if (result.warning) setError(result.warning);
     return result.audit as AuditRow;
   }
 
@@ -206,7 +208,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
       onVerificationChange?.(true);
       if (!sessionAuditIds.current.has(String(submissionId))) {
         sessionAuditIds.current.add(String(submissionId));
-        void fetch('/api/vault-audit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ submission_id: submissionId, reference_id: referenceId, registrar_name: session.registrarName, action_type: 'VAULT_OPEN_SESSION', selfie_path: session.selfiePath, selfie_url: session.selfieUrl }) }).catch(() => undefined);
+        void fetch('/api/vault-audit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ submission_id: submissionId, reference_id: referenceId, registrar_name: session.registrarName, action_type: 'VAULT_OPEN_SESSION', selfie_path: session.selfiePath, selfie_url: session.selfieUrl }) }).then(async response => { const result = await response.json().catch(() => ({})); if (!response.ok) setError(result.error || 'Unable to record vault session activity.'); else if (result.warning) setError(result.warning); }).catch(() => setError('Unable to record vault session activity.'));
       }
       setOpen(true);
       try { await refreshVault(); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load vault.'); }

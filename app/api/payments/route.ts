@@ -31,6 +31,24 @@ function textField(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function truncatePaymentAuditField(value: string, limit: number): string {
+  const normalized = value.trim();
+  if (normalized.length <= limit) return normalized;
+  return `${normalized.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
+}
+
+function paymentAuditSummary(amount: number, method: string, reference: string) {
+  const safeMethod = truncatePaymentAuditField(method, 160);
+  const safeReference = truncatePaymentAuditField(reference, 260);
+  const amountText = amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const summary = `Payment recorded: ${amountText} via ${safeMethod} (Ref: ${safeReference})`;
+  return {
+    method: safeMethod,
+    reference: safeReference,
+    summary: truncatePaymentAuditField(summary, 480),
+  };
+}
+
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -96,11 +114,14 @@ export async function POST(request: NextRequest) {
   const reference_id = textField(fields.reference_id);
   const app_id = textField(fields.app_id) || 'unknown';
   const payment_date = textField(fields.payment_date);
-  const method = textField(fields.method);
-  const or_reference = textField(fields.or_reference);
+  const suppliedMethod = textField(fields.method);
+  const suppliedReference = textField(fields.or_reference);
   const confirmed_by = textField(fields.confirmed_by);
   const notes = textField(fields.notes);
   const amount = typeof fields.amount === 'number' || typeof fields.amount === 'string' ? Number(fields.amount) : NaN;
+  const boundedAuditValues = paymentAuditSummary(Number.isFinite(amount) ? amount : 0, suppliedMethod, suppliedReference);
+  const method = boundedAuditValues.method;
+  const or_reference = boundedAuditValues.reference;
 
   if (!submission_id) return errorResponse('submission_id is required.', 400);
   if (!reference_id) return errorResponse('reference_id is required.', 400);
