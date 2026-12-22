@@ -12,7 +12,7 @@ async function reconcilePendingEmailAudits(submissionIds: string[]) {
   const { data: recoveries, error: recoveryError } = await supabase.from('submission_email_send_attempts')
     .select('idempotency_key,outbound_payload,message_id,sent_at,actor_name,actor_role,email_subject,recipient_email,submission_id')
     .in('submission_id', submissionIds)
-    .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null)')
+    .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null),and(state.eq.sent,message_id.not.is.null)')
     .order('updated_at', { ascending: true }).limit(10);
   if (recoveryError) { console.error('Outbound email recovery read failed:', recoveryError); return; }
   for (const recovery of recoveries || []) {

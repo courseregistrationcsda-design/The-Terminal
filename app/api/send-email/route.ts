@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
     const { data: attempts, error: attemptsError } = await database.from('submission_email_send_attempts')
       .select('idempotency_key,outbound_payload,message_id,sent_at,actor_name,actor_role,email_subject,recipient_email')
       .eq('submission_id', targetSubmissionId)
-      .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null)')
+      .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null),and(state.eq.sent,message_id.not.is.null)')
       .order('updated_at', { ascending: true }).limit(10);
     if (attemptsError) throw attemptsError;
     for (const attempt of attempts || []) {
