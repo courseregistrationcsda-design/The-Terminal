@@ -44,12 +44,18 @@ export async function GET(request: NextRequest) {
   const submissionId = request.nextUrl.searchParams.get('submissionId')?.trim();
   if (!submissionId) return responseError('submissionId is required', 400);
   const { data: pending, error: pendingError } = await supabase.from('submission_vault_audits').select('*')
-    .eq('submission_id', submissionId).is('audit_completed_at', null).not('audit_event_id', 'is', null).not('audit_note_line', 'is', null).not('audit_actor_name', 'is', null).not('audit_actor_role', 'is', null).order('accessed_at', { ascending: true }).limit(10);
+    .eq('submission_id', submissionId).is('audit_completed_at', null).not('audit_event_id', 'is', null).not('audit_note_line', 'is', null).not('audit_actor_name', 'is', null).not('audit_actor_role', 'is', null)
+    .order('audit_reconcile_after', { ascending: true, nullsFirst: true })
+    .order('accessed_at', { ascending: true }).limit(10);
   if (pendingError) return responseError('Unable to check pending registrar audit records.', 500);
   let reconciliationPending = false;
   for (const row of pending || []) {
     const reconcileError = await reconcileVaultAuditRow(row);
-    if (reconcileError) { reconciliationPending = true; console.error('Vault audit reconciliation remains pending:', reconcileError); }
+    if (reconcileError) {
+      reconciliationPending = true;
+      console.error('Vault audit reconciliation remains pending:', reconcileError);
+      await supabase.from('submission_vault_audits').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', row.id);
+    }
   }
   const { data, error } = await supabase.from('submission_vault_audits')
     .select('*').eq('submission_id', submissionId).order('accessed_at', { ascending: false });

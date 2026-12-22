@@ -172,24 +172,31 @@ export async function POST(request: NextRequest) {
       if (recovered.threadError || recovered.auditError) throw recovered.threadError || recovered.auditError;
     }
     const { data: pending, error: queryError } = await database.from('submission_emails')
-      .select('audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
+      .select('id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
       .eq('submission_id', targetSubmissionId).eq('direction', 'outbound')
       .not('audit_entry_id', 'is', null).is('audit_completed_at', null)
-      .order('sent_at', { ascending: true }).limit(3);
+      .order('audit_reconcile_after', { ascending: true, nullsFirst: true })
+      .order('sent_at', { ascending: true }).limit(10);
     if (queryError) throw queryError;
     for (const message of pending || []) {
       if (!message.audit_entry_id) continue;
       const name = message.audit_actor_name || 'Unknown staff';
       const role = message.audit_actor_role || 'Unknown role';
-      const event = { id: message.audit_entry_id, at: message.sent_at, actorName: name, actorRole: role, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 240)}"`.slice(0, 240) };
+      const event = { id: message.audit_entry_id, at: message.sent_at || new Date().toISOString(), actorName: name, actorRole: role, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 240)}"`.slice(0, 240) };
       const { data, error } = await database.rpc('update_submission_with_audit', {
         p_submission_id: targetSubmissionId, p_values: {}, p_audit_entries: [event],
         p_actor_label: `${name} · ${role}`,
       });
-      if (error || !Array.isArray(data) || data.length === 0) throw error || new Error('Submission missing while reconciling email audit.');
+      if (error || !Array.isArray(data) || data.length === 0) {
+        await database.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+        throw error || new Error('Submission missing while reconciling email audit.');
+      }
       const { error: completionError } = await database.from('submission_emails')
         .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
-      if (completionError) throw completionError;
+      if (completionError) {
+        await database.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+        throw completionError;
+      }
     }
   };
 

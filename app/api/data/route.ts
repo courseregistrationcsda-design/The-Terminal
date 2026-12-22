@@ -27,18 +27,27 @@ async function reconcilePendingEmailAudits(submissionIds: string[]) {
     if (!thread || !event || !event.id) continue;
     const { error: threadError } = await supabase.from('submission_emails')
       .upsert(thread, { onConflict: 'audit_entry_id' }).select('id').maybeSingle();
-    if (threadError) { console.error('Outbound email thread recovery failed:', threadError); continue; }
+    if (threadError) {
+      console.error('Outbound email thread recovery failed:', threadError);
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
+      continue;
+    }
     const { data: auditData, error: auditError } = await supabase.rpc('update_submission_with_audit', {
       p_submission_id: thread.submission_id, p_values: {}, p_audit_entries: [event],
       p_actor_label: `${event.actorName} · ${event.actorRole}`,
     });
     if (auditError || !Array.isArray(auditData) || auditData.length === 0) {
       console.error('Outbound email audit recovery remains pending:', auditError || 'Submission not found.');
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
       continue;
     }
     const { error: markerError } = await supabase.from('submission_emails')
       .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', event.id);
-    if (markerError) { console.error('Outbound email completion marker remains pending:', markerError); continue; }
+    if (markerError) {
+      console.error('Outbound email completion marker remains pending:', markerError);
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
+      continue;
+    }
     const { error: finishError } = await supabase.rpc('finish_submission_email_send', {
       p_idempotency_key: recovery.idempotency_key,
       p_state: 'sent',
@@ -55,6 +64,7 @@ async function reconcilePendingEmailAudits(submissionIds: string[]) {
     .select('id,submission_id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
     .in('submission_id', submissionIds).eq('direction', 'outbound')
     .is('audit_completed_at', null)
+    .order('audit_reconcile_after', { ascending: true, nullsFirst: true })
     .order('sent_at', { ascending: true }).limit(10);
   if (error) { console.error('Pending email audit read failed:', error); return; }
   for (const message of pending || []) {
@@ -66,10 +76,17 @@ async function reconcilePendingEmailAudits(submissionIds: string[]) {
       p_submission_id: message.submission_id, p_values: {}, p_audit_entries: [entry],
       p_actor_label: `${actorName} · ${actorRole}`,
     });
-    if (auditError || !Array.isArray(data) || data.length === 0) { console.error('Pending email audit append failed:', auditError || 'Submission not found.'); continue; }
+    if (auditError || !Array.isArray(data) || data.length === 0) {
+      console.error('Pending email audit append failed:', auditError || 'Submission not found.');
+      await supabase.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+      continue;
+    }
     const { error: markerError } = await supabase.from('submission_emails')
       .update({ audit_completed_at: new Date().toISOString(), audit_entry_id: auditEntryId }).eq('id', message.id);
-    if (markerError) console.error('Pending email audit completion marker failed:', markerError);
+    if (markerError) {
+      console.error('Pending email audit completion marker failed:', markerError);
+      await supabase.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+    }
   }
 }
 export async function GET(req: NextRequest) {

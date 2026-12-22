@@ -13,6 +13,11 @@ BEGIN
 END;
 $$;
 
+ALTER TABLE public.submission_emails
+  ADD COLUMN IF NOT EXISTS audit_reconcile_after timestamptz;
+ALTER TABLE public.submission_vault_audits
+  ADD COLUMN IF NOT EXISTS audit_reconcile_after timestamptz;
+
 CREATE OR REPLACE FUNCTION public.finish_submission_email_send(
   p_idempotency_key uuid,
   p_state text,
