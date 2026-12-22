@@ -1,10 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 const tabs = ['1. System Overview', '2. Social Media Catcher', '3. Daily Triage & Notes', '4. Email Replies', '5. Payments, Audit & Operations'];
-type Theme = 'light' | 'dark';
 
 function Workflow({ title, children }: { title: string; children: ReactNode }) {
   return <section className="guide-card rounded-2xl border p-4 sm:p-5"><h3 className="text-base font-bold">{title}</h3><div className="mt-4">{children}</div></section>;
@@ -12,51 +10,16 @@ function Workflow({ title, children }: { title: string; children: ReactNode }) {
 
 export default function InteractiveUserGuide() {
   const [expanded, setExpanded] = useState(false);
-  const [overlay, setOverlay] = useState(false);
-  const [theme, setTheme] = useState<Theme>('light');
   const [tab, setTab] = useState(0);
   const [urgency, setUrgency] = useState('4m Fresh');
   const [cardStep, setCardStep] = useState(0);
   const [triageStep, setTriageStep] = useState(false);
   const [auditStep, setAuditStep] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
-  const palette: CSSProperties = theme === 'light' ? {
+  const palette: CSSProperties = {
     ['--guide-canvas' as string]: '#F8FAFC', ['--guide-card' as string]: '#FFFFFF', ['--guide-panel' as string]: '#F1F5F9', ['--guide-border' as string]: '#E2E8F0', ['--guide-text' as string]: '#0F172A', ['--guide-muted' as string]: '#334155', ['--guide-accent' as string]: '#0F766E', ['--guide-accent-text' as string]: '#FFFFFF',
-  } : {
-    ['--guide-canvas' as string]: '#090D16', ['--guide-card' as string]: '#111827', ['--guide-panel' as string]: '#1E293B', ['--guide-border' as string]: '#334155', ['--guide-text' as string]: '#F8FAFC', ['--guide-muted' as string]: '#CBD5E1', ['--guide-accent' as string]: '#2DD4BF', ['--guide-accent-text' as string]: '#042F2E',
   };
 
-  useEffect(() => {
-    const open = () => { returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setOverlay(true); setExpanded(true); };
-    const checkHash = () => { if (window.location.hash === '#open-guide') { open(); window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`); } };
-    checkHash();
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !overlayRef.current) return;
-      event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
-      setOverlay(false); setExpanded(false);
-    };
-    window.addEventListener('csda:open-guide', open);
-    window.addEventListener('hashchange', checkHash);
-    window.addEventListener('keydown', key, true);
-    return () => { window.removeEventListener('csda:open-guide', open); window.removeEventListener('hashchange', checkHash); window.removeEventListener('keydown', key, true); };
-  }, []);
-  useEffect(() => {
-    if (!overlay) return;
-    const portalRoot = overlayRef.current;
-    if (!portalRoot) return;
-    const changed: Array<{ element: HTMLElement; wasInert: boolean }> = [];
-    for (const element of Array.from(document.body.children)) {
-      if (element instanceof HTMLElement && element !== portalRoot) { changed.push({ element, wasInert: element.inert }); element.inert = true; }
-    }
-    closeRef.current?.focus();
-    return () => {
-      for (const item of changed) item.element.inert = item.wasInert;
-      returnFocusRef.current?.focus();
-    };
-  }, [overlay]);
   useEffect(() => {
     if (!autoPlay) return;
     const timer = window.setInterval(() => setCardStep(value => (value + 1) % 3), 1800);
@@ -66,10 +29,7 @@ export default function InteractiveUserGuide() {
   const content = <div className="guide-reader min-w-0" style={palette}>
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--guide-border)] pb-4">
       <div><h2 className="text-lg font-extrabold">Interactive Staff &amp; Owner Guide</h2><p className="mt-1 text-sm text-[var(--guide-muted)]">A practical, click-through handbook for the registrar desk.</p></div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} className="min-h-11 rounded-full border border-[var(--guide-border)] bg-[var(--guide-card)] px-4 text-sm font-bold">{theme === 'light' ? 'Light' : 'Dark'} / {theme === 'light' ? 'Dark' : 'Light'}</button>
-        {overlay && <button ref={closeRef} type="button" onClick={() => { setOverlay(false); setExpanded(false); }} className="min-h-11 min-w-11 rounded-lg bg-[var(--guide-accent)] px-4 font-bold text-[var(--guide-accent-text)]">Close</button>}
-      </div>
+
     </header>
     <nav aria-label="Guide modules" className="mt-4 flex gap-2 overflow-x-auto pb-2">{tabs.map((label, index) => <button key={label} type="button" aria-current={tab === index ? 'page' : undefined} onClick={() => setTab(index)} className={`min-h-11 shrink-0 rounded-xl border px-3 text-sm font-bold ${tab === index ? 'border-transparent bg-[var(--guide-accent)] text-[var(--guide-accent-text)]' : 'border-[var(--guide-border)] bg-[var(--guide-card)]'}`}>{label}</button>)}</nav>
     <div className="mt-4 grid min-w-0 gap-4">
@@ -84,9 +44,8 @@ export default function InteractiveUserGuide() {
   return <section aria-label="Interactive Staff & Owner Guide" className="w-full min-w-0">
     <div className="guide-shell rounded-2xl border p-3 sm:p-5" style={palette}>
       <header className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-base font-extrabold">Interactive Staff &amp; Owner Guide</h2><p className="text-sm text-[var(--guide-muted)]">Optional step-by-step desk guide</p></div><button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="guide-action">{expanded ? 'Collapse guide' : 'Open guide'}</button></header>
-      {expanded && !overlay && <div className="mt-4">{content}</div>}
+      {expanded && <div className="mt-4">{content}</div>}
     </div>
-    {overlay && typeof document !== 'undefined' && createPortal(<div ref={overlayRef} className="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-950/75 p-0 sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) { setOverlay(false); setExpanded(false); } }}><section role="dialog" aria-modal="true" aria-label="Interactive Staff and Owner Guide" onKeyDown={event => { if (event.key !== 'Tab') return; const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')); const first = controls[0]; const last = controls[controls.length - 1]; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } }} className="guide-shell h-[100dvh] w-full overflow-y-auto rounded-none border p-4 sm:h-[min(92dvh,900px)] sm:max-w-5xl sm:rounded-2xl sm:p-6" style={palette}>{content}</section></div>, document.body)}
     <style jsx global>{`
       .guide-shell,.guide-reader { color:var(--guide-text); background:var(--guide-canvas); border-color:var(--guide-border); }
       .guide-card { color:var(--guide-text); background:var(--guide-card); border-color:var(--guide-border); }
