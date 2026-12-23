@@ -33,13 +33,15 @@ const toastStyles = `
 
 export function Toast({ title, description, tone = 'neutral', open, onOpenChange, duration = 4500, className = '' }: ToastProps) {
   const frameRef = useRef<number | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
   useEffect(() => {
     if (!open || duration <= 0) return;
     const startedAt = performance.now();
     const tick = (now: number) => {
       if (now - startedAt >= duration) {
         frameRef.current = null;
-        onOpenChange(false);
+        onOpenChangeRef.current(false);
         return;
       }
       frameRef.current = requestAnimationFrame(tick);
@@ -49,7 +51,7 @@ export function Toast({ title, description, tone = 'neutral', open, onOpenChange
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
     };
-  }, [open, duration, onOpenChange]);
+  }, [open, duration]);
 
   return (
     <>

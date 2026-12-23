@@ -16,6 +16,7 @@ type ConfirmMorphProps = {
   tone?: ConfirmTone;
   onConfirm: () => void | Promise<void>;
   onUndo?: () => void | Promise<void>;
+  onError?: (error: unknown) => void;
   onCancel?: () => void;
   holdDuration?: number;
   countdownMs?: number;
@@ -47,7 +48,7 @@ const confirmMorphStyles = `
 @media(prefers-reduced-motion:reduce){.confirm-morph-button,.confirm-morph-progress{transition:none}.confirm-morph-pending{animation:none}}
 `;
 
-export function ConfirmMorph({ label, confirmLabel = 'Confirm', pendingLabel = 'Working…', doneLabel = 'Done', errorLabel = 'Try again', undoLabel = 'Undo', confirmMode = 'press', tone = 'danger', onConfirm, onUndo, onCancel, holdDuration = 700, countdownMs = 3000, disabled = false, className = '' }: ConfirmMorphProps) {
+export function ConfirmMorph({ label, confirmLabel = 'Confirm', pendingLabel = 'Working…', doneLabel = 'Done', errorLabel = 'Try again', undoLabel = 'Undo', confirmMode = 'press', tone = 'danger', onConfirm, onUndo, onError, onCancel, holdDuration = 700, countdownMs = 3000, disabled = false, className = '' }: ConfirmMorphProps) {
   const rootRef = useRef<HTMLSpanElement>(null);
   const phaseRef = useRef<ConfirmPhase>('idle');
   const rafRef = useRef<number | null>(null);
@@ -60,6 +61,12 @@ export function ConfirmMorph({ label, confirmLabel = 'Confirm', pendingLabel = '
   function changePhase(next: ConfirmPhase) {
     phaseRef.current = next;
     setPhase(next);
+  }
+
+  function reportError(prefix: string, error: unknown) {
+    const message = error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : '';
+    setAnnouncement(message ? `${prefix}: ${message}` : prefix);
+    onError?.(error);
   }
 
   function stopFrame() {
@@ -79,9 +86,9 @@ export function ConfirmMorph({ label, confirmLabel = 'Confirm', pendingLabel = '
       await onConfirm();
       changePhase('done');
       setAnnouncement('Action complete');
-    } catch {
+    } catch (error) {
       changePhase('error');
-      setAnnouncement('Action failed');
+      reportError('Action failed', error);
     }
   }
 
@@ -129,9 +136,9 @@ export function ConfirmMorph({ label, confirmLabel = 'Confirm', pendingLabel = '
       await onUndo();
       changePhase('idle');
       setAnnouncement('Action undone');
-    } catch {
+    } catch (error) {
       changePhase('error');
-      setAnnouncement('Undo failed');
+      reportError('Undo failed', error);
     }
   }
 

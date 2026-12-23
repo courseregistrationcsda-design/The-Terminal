@@ -65,7 +65,7 @@ export function ActionButton({ label, onAction, pendingLabel = 'Saving', success
   useEffect(() => () => stopResetFrame(), []);
 
   async function runAction() {
-    if (inFlightRef.current || disabled) return;
+    if (inFlightRef.current || disabled || phaseRef.current === 'pending' || phaseRef.current === 'success') return;
     inFlightRef.current = true;
     changePhase('pending');
     setAnnouncement(typeof pendingLabel === 'string' ? pendingLabel : 'Saving');

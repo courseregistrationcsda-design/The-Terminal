@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.30',
-  summary: 'Added the 12-component Light-Mode UI kit across Operations, Analytics, and the Admissions Drawer.'
+  version: '2.8.31',
+  summary: 'Hardened Manila analytics, status updates, app URLs, invite retries, and UI primitive error handling.'
 };
