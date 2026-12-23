@@ -13,6 +13,14 @@ function sanitizePlainText(value: string | string[] | undefined, limit: number) 
   return input.replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
 }
 
+const ALLOWED_CHANNELS = ['facebook', 'instagram', 'tiktok', 'messenger'];
+function normalizeChannels(channels?: string | string[], channel?: string | string[]) {
+  const raw = Array.isArray(channels) ? channels[0] : channels;
+  const legacy = Array.isArray(channel) ? channel[0] : channel;
+  const values = (raw || legacy || '').split(',').map(value => value.trim().toLowerCase()).filter(value => ALLOWED_CHANNELS.includes(value));
+  return [...new Set(values)];
+}
+
 function verifyCardSignature(appId: string, title: string, desc: string, signature: string | string[] | undefined) {
   const suppliedValue = Array.isArray(signature) ? signature[0] : signature;
   const key = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
@@ -54,7 +62,7 @@ function publicBaseUrl() {
 
 export async function generateMetadata({ params, searchParams }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[]; sig?: string | string[] }>;
+  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[] }>;
 }): Promise<Metadata> {
   const { slug } = await params;
   const query = await searchParams;
@@ -67,9 +75,9 @@ export async function generateMetadata({ params, searchParams }: {
   const base = publicBaseUrl();
   const path = `/c/${encodeURIComponent(slug)}`;
   const cardParams = new URLSearchParams();
-  const requestedChannel = sanitizePlainText(query.channel, 24).toLowerCase();
-  const channel = ['facebook', 'instagram', 'tiktok', 'messenger'].includes(requestedChannel) ? requestedChannel : '';
-  if (channel) cardParams.set('channel', channel);
+  const channels = normalizeChannels(query.channels, query.channel);
+  if (channels.length > 1) cardParams.set('channels', channels.join(','));
+  else if (channels.length === 1) cardParams.set('channel', channels[0]);
   if (signedCopy) {
     cardParams.set('title', customTitle);
     cardParams.set('desc', customDescription);
@@ -104,7 +112,7 @@ export async function generateMetadata({ params, searchParams }: {
   };
 }
 
-export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[]; sig?: string | string[] }> }) {
+export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[] }> }) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
   const app = await getApp(slug);
   const customTitle = sanitizePlainText(query.title, 90);
@@ -112,17 +120,16 @@ export default async function InquiryPage({ params, searchParams }: { params: Pr
   const signedCopy = verifyCardSignature(slug, customTitle, customDescription, query.sig);
   const title = signedCopy && customTitle ? customTitle : app?.display_name || 'CSDA Baguio';
   const description = signedCopy && customDescription ? customDescription : DEFAULT_DESCRIPTION;
-  const requestedChannel = sanitizePlainText(query.channel, 24).toLowerCase();
-  const channel = ['facebook', 'instagram', 'tiktok', 'messenger'].includes(requestedChannel) ? requestedChannel : '';
+  const channels = normalizeChannels(query.channels, query.channel);
   return (
     <main className="min-h-dvh w-full overflow-x-hidden bg-[#F8FAFC] px-4 py-8 text-[#1E293B] sm:px-6 sm:py-12">
       <div className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col justify-center">
         <header className="mb-6 text-center sm:mb-8">
           <p className="text-sm font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
           <h1 className="mt-3 text-3xl font-bold leading-tight sm:text-4xl">{title}</h1>
-          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channel && <p className="mx-auto mt-3 w-fit rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</p>}
+          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}
         </header>
-        <InquiryForm program={slug} />
+        <InquiryForm program={slug} channels={channels.join(',')} />
         <footer className="mt-8 text-center text-sm font-medium text-[#475569]">Crafted by CSDA Baguio</footer>
       </div>
     </main>
