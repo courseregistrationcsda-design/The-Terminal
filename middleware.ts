@@ -4,7 +4,7 @@ const REGISTRAR_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const SESSION_TIMEOUT_MESSAGE = 'Session expired. Sign in again to continue.';
 
 const PUBLIC_PATHS = new Set([
-  '/api/login', '/api/logout', '/api/catch', '/api/version',
+  '/api/login', '/api/logout', '/api/catch', '/api/inquire', '/api/version',
   '/sw.js', '/manifest.json', '/csda2027.webp', '/favicon.ico', '/api/export-zip/download', '/api/push/subscribe',
 ]);
 const encoder = new TextEncoder();
@@ -58,7 +58,7 @@ async function hasValidSession(request: NextRequest): Promise<{ valid: boolean; 
 export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
   if (pathname === '/icon-192.png') return NextResponse.rewrite(new URL('/icons/icon-192.png', req.url));
-  if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/_next/')) return NextResponse.next();
+  if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/c/') || pathname.startsWith('/_next/')) return NextResponse.next();
   const session = await hasValidSession(req);
   if (session.valid) {
     const locallySignedOut = pathname === '/login' && req.nextUrl.searchParams.has('local-signout');

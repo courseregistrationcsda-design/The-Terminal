@@ -1,3 +1,5 @@
+import { safeDateFormat } from '@/lib/safeDateFormat';
+
 export type SubmissionDetailLine = {
   id: string;
   label: string;
@@ -464,7 +466,7 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
   });
   if (!scheduleSummary && sessionDates.length) {
     const firstDate = new Date(sessionDates[0]); const lastDate = new Date(sessionDates[sessionDates.length - 1]);
-    const dateLabel = (date: Date) => Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const dateLabel = (date: Date) => Number.isNaN(date.getTime()) ? '' : safeDateFormat(date, { month: 'short', day: 'numeric', year: 'numeric' }, 'en-US', '');
     const count = numberFromAmount(firstValue(payload.sessionCount, payload.totalSessions, payload.numberOfSessions)) || sessionDates.length;
     const hours = asText(firstValue(payload.hoursPerSession, payload.sessionHours, payload.durationHours));
     const time = asText(firstValue(payload.classTime, payload.sessionTime, payload.time));
@@ -507,7 +509,7 @@ export function parseSubmissionDetails(submission: Record<string, unknown>): Par
     : /^(?:two|2|two installments?)$/.test(paymentRaw) || paymentSchedule.length === 2 ? '2 Installments (50% / 50%)'
       : /^(?:full|one|1|full payment)$/.test(paymentRaw) || /full payment/i.test(paymentRaw) ? 'Full Payment (100%)'
         : extractedPaymentPlanTitle ? titleCase(extractedPaymentPlanTitle) : '';
-  const scheduleParts = [scheduleSummary && !/^(?:installments?|full|full payment)$/i.test(scheduleSummary.trim()) ? scheduleSummary : '', sessionDates[0] ? `Starts ${new Date(sessionDates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : ''].filter(Boolean);
+  const scheduleParts = [scheduleSummary && !/^(?:installments?|full|full payment)$/i.test(scheduleSummary.trim()) ? scheduleSummary : '', sessionDates[0] ? `Starts ${safeDateFormat(sessionDates[0], { month: 'short', day: 'numeric', year: 'numeric' }, 'en-US', '')}` : ''].filter(Boolean);
   const selectedOptions = [
     { label: 'Program / Course', value: cleanProgram },
     { label: 'Learning Mode', value: modeLabel },

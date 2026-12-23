@@ -10,51 +10,83 @@ function createAuditEntry(actor: { actorName: string; actorRole: string }, actio
 async function reconcilePendingEmailAudits(submissionIds: string[]) {
   if (!submissionIds.length) return;
   const { data: recoveries, error: recoveryError } = await supabase.from('submission_email_send_attempts')
-    .select('idempotency_key,outbound_payload').in('submission_id', submissionIds)
-    .eq('state', 'sent').not('outbound_payload', 'is', null).order('updated_at', { ascending: true }).limit(5);
+    .select('idempotency_key,outbound_payload,message_id,sent_at,actor_name,actor_role,email_subject,recipient_email,submission_id')
+    .in('submission_id', submissionIds)
+    .or('and(state.eq.sent,outbound_payload.not.is.null),and(state.eq.sending,message_id.not.is.null),and(state.eq.sent,message_id.not.is.null)')
+    .order('updated_at', { ascending: true }).limit(10);
   if (recoveryError) { console.error('Outbound email recovery read failed:', recoveryError); return; }
   for (const recovery of recoveries || []) {
-    const payload = recovery.outbound_payload as any;
+    const payload = (recovery.outbound_payload as any) || {
+      thread: { submission_id: recovery.submission_id, direction: 'outbound', sender_email: 'courseregistration.csda@gmail.com', recipient_email: recovery.recipient_email, subject: recovery.email_subject, body: '', message_id: recovery.message_id, sent_at: recovery.sent_at || new Date().toISOString(), audit_entry_id: recovery.idempotency_key, audit_actor_name: recovery.actor_name || 'Unknown staff', audit_actor_role: recovery.actor_role || 'Unknown role', audit_completed_at: null },
+      auditEntry: { id: recovery.idempotency_key, at: recovery.sent_at, actorName: recovery.actor_name || 'Unknown staff', actorRole: recovery.actor_role || 'Unknown role', action: 'email', summary: `Sent email reply: \"${String(recovery.email_subject || '').slice(0, 220)}\"` },
+    };
+    payload.thread.message_id = recovery.message_id || payload.thread.message_id;
+    payload.thread.sent_at = recovery.sent_at || payload.thread.sent_at;
     const thread = payload?.thread;
     const event = payload?.auditEntry;
     if (!thread || !event || !event.id) continue;
     const { error: threadError } = await supabase.from('submission_emails')
       .upsert(thread, { onConflict: 'audit_entry_id' }).select('id').maybeSingle();
-    if (threadError) { console.error('Outbound email thread recovery failed:', threadError); continue; }
+    if (threadError) {
+      console.error('Outbound email thread recovery failed:', threadError);
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
+      continue;
+    }
     const { data: auditData, error: auditError } = await supabase.rpc('update_submission_with_audit', {
       p_submission_id: thread.submission_id, p_values: {}, p_audit_entries: [event],
       p_actor_label: `${event.actorName} · ${event.actorRole}`,
     });
     if (auditError || !Array.isArray(auditData) || auditData.length === 0) {
       console.error('Outbound email audit recovery remains pending:', auditError || 'Submission not found.');
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
       continue;
     }
     const { error: markerError } = await supabase.from('submission_emails')
       .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', event.id);
-    if (markerError) { console.error('Outbound email completion marker remains pending:', markerError); continue; }
+    if (markerError) {
+      console.error('Outbound email completion marker remains pending:', markerError);
+      await supabase.from('submission_email_send_attempts').update({ updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
+      continue;
+    }
+    const { error: finishError } = await supabase.rpc('finish_submission_email_send', {
+      p_idempotency_key: recovery.idempotency_key,
+      p_state: 'sent',
+      p_response: { messageId: thread.message_id, subject: thread.subject },
+      p_sent_at: thread.sent_at,
+      p_message_id: thread.message_id,
+    });
+    if (finishError) { console.error('Outbound email send-state recovery remains pending:', finishError); continue; }
     const { error: clearError } = await supabase.from('submission_email_send_attempts')
       .update({ outbound_payload: null, updated_at: new Date().toISOString() }).eq('idempotency_key', recovery.idempotency_key);
     if (clearError) console.error('Outbound email recovery payload cleanup failed:', clearError);
   }
   const { data: pending, error } = await supabase.from('submission_emails')
-    .select('submission_id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
+    .select('id,submission_id,audit_entry_id,audit_actor_name,audit_actor_role,subject,sent_at')
     .in('submission_id', submissionIds).eq('direction', 'outbound')
-    .not('audit_entry_id', 'is', null).is('audit_completed_at', null)
+    .is('audit_completed_at', null)
+    .order('audit_reconcile_after', { ascending: true, nullsFirst: true })
     .order('sent_at', { ascending: true }).limit(10);
   if (error) { console.error('Pending email audit read failed:', error); return; }
   for (const message of pending || []) {
-    if (!message.audit_entry_id) continue;
+    const auditEntryId = message.audit_entry_id || message.id;
     const actorName = message.audit_actor_name || 'Unknown staff';
     const actorRole = message.audit_actor_role || 'Unknown role';
-    const entry = { id: message.audit_entry_id, at: message.sent_at, actorName, actorRole, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 220)}"`.slice(0, 240) };
+    const entry = { id: auditEntryId, at: message.sent_at || new Date().toISOString(), actorName, actorRole, action: 'email', summary: `Sent email reply: "${String(message.subject || '').slice(0, 220)}"`.slice(0, 240) };
     const { data, error: auditError } = await supabase.rpc('update_submission_with_audit', {
       p_submission_id: message.submission_id, p_values: {}, p_audit_entries: [entry],
       p_actor_label: `${actorName} · ${actorRole}`,
     });
-    if (auditError || !Array.isArray(data) || data.length === 0) { console.error('Pending email audit append failed:', auditError || 'Submission not found.'); continue; }
+    if (auditError || !Array.isArray(data) || data.length === 0) {
+      console.error('Pending email audit append failed:', auditError || 'Submission not found.');
+      await supabase.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+      continue;
+    }
     const { error: markerError } = await supabase.from('submission_emails')
-      .update({ audit_completed_at: new Date().toISOString() }).eq('audit_entry_id', message.audit_entry_id);
-    if (markerError) console.error('Pending email audit completion marker failed:', markerError);
+      .update({ audit_completed_at: new Date().toISOString(), audit_entry_id: auditEntryId }).eq('id', message.id);
+    if (markerError) {
+      console.error('Pending email audit completion marker failed:', markerError);
+      await supabase.from('submission_emails').update({ audit_reconcile_after: new Date().toISOString() }).eq('id', message.id);
+    }
   }
 }
 export async function GET(req: NextRequest) {
@@ -145,7 +177,7 @@ export async function PATCH(req:NextRequest){
 export async function POST(req:NextRequest){
   const auth = await verifyActiveSession(req);
   if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
-  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const body=await req.json(); const table=body.table; if(!['banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400}); const {table:_,...values}=body; const {data,error}=await supabase.from(table).insert(values).select(); if(error)return NextResponse.json({error:error.message},{status:500});return NextResponse.json(data);}
+  if (!isAuthorizedRegistrarRequest(req)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });const body=await req.json(); const table=body.table; if(!['banners','terminal_settings'].includes(table))return NextResponse.json({error:'Invalid table'},{status:400}); const {table:_,...rawValues}=body; const values=table==='banners'?{...rawValues,expires_at:rawValues.expires_at||null}:rawValues; const {data,error}=await supabase.from(table).insert(values).select(); if(error)return NextResponse.json({error:error.message},{status:500});return NextResponse.json(data);}
 export async function DELETE(req:NextRequest){
   const auth = await verifyActiveSession(req);
   if (!auth.session) return NextResponse.json({ error: 'Unauthorized — active verified staff session required.' }, { status: auth.status });
