@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.23',
-  summary: 'Added personalized one-tap registrar replies, Philippine mobile quick actions, and optional auto-advance triage.'
+  version: '2.8.30',
+  summary: 'Added the 12-component Light-Mode UI kit across Operations, Analytics, and the Admissions Drawer.'
 };
