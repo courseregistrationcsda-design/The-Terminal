@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.31',
-  summary: 'Hardened Manila analytics, status updates, app URLs, invite retries, and UI primitive error handling.'
+  version: '2.8.32',
+  summary: 'Restored the sidebar logo and live 4-theme swatch selector in the header.'
 };
