@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { Metadata } from 'next';
 import InquiryForm from './InquiryForm';
@@ -10,6 +11,19 @@ function sanitizePlainText(value: string | string[] | undefined, limit: number) 
   const input = Array.isArray(value) ? value[0] : value;
   if (!input) return '';
   return input.replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+
+function verifyCardSignature(appId: string, title: string, desc: string, signature: string | string[] | undefined) {
+  const suppliedValue = Array.isArray(signature) ? signature[0] : signature;
+  const key = process.env.TERMINAL_SESSION_SECRET || process.env.TERMINAL_LOGIN_PASSWORD || '';
+  if (!key || !suppliedValue || !/^[A-Za-z0-9_-]{22}$/.test(suppliedValue)) return false;
+  try {
+    const expected = createHmac('sha256', key).update(`social-card-v1\n${appId}\n${title}\n${desc}`).digest().subarray(0, 16);
+    const supplied = Buffer.from(suppliedValue, 'base64url');
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  } catch {
+    return false;
+  }
 }
 
 async function getApp(slug: string) {
@@ -40,29 +54,42 @@ function publicBaseUrl() {
 
 export async function generateMetadata({ params, searchParams }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[] }>;
+  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[]; sig?: string | string[] }>;
 }): Promise<Metadata> {
   const { slug } = await params;
   const query = await searchParams;
   const app = await getApp(slug);
   const customTitle = sanitizePlainText(query.title, 90);
   const customDescription = sanitizePlainText(query.desc, 160);
-  const title = customTitle || (app?.display_name ? `${app.display_name} | CSDA Baguio` : DEFAULT_TITLE);
-  const description = customDescription || DEFAULT_DESCRIPTION;
+  const signedCopy = verifyCardSignature(slug, customTitle, customDescription, query.sig);
+  const title = signedCopy && customTitle ? customTitle : app?.display_name ? `${app.display_name} | CSDA Baguio` : DEFAULT_TITLE;
+  const description = signedCopy && customDescription ? customDescription : DEFAULT_DESCRIPTION;
   const base = publicBaseUrl();
   const path = `/c/${encodeURIComponent(slug)}`;
+  const cardParams = new URLSearchParams();
+  const requestedChannel = sanitizePlainText(query.channel, 24).toLowerCase();
+  const channel = ['facebook', 'instagram', 'tiktok', 'messenger'].includes(requestedChannel) ? requestedChannel : '';
+  if (channel) cardParams.set('channel', channel);
+  if (signedCopy) {
+    cardParams.set('title', customTitle);
+    cardParams.set('desc', customDescription);
+    cardParams.set('sig', Array.isArray(query.sig) ? query.sig[0] : query.sig || '');
+  }
   const requestedImage = query.poster ?? query.img;
   const imageParam = Array.isArray(requestedImage) ? requestedImage[0] : requestedImage;
   let image = `${base}${DEFAULT_IMAGE}`;
   if (imageParam) {
     try {
       const requestedImage = new URL(imageParam);
-      if (requestedImage.protocol === 'https:') image = requestedImage.toString();
+      if (requestedImage.protocol === 'https:') {
+        image = requestedImage.toString();
+        cardParams.set('img', image);
+      }
     } catch {
       image = `${base}${DEFAULT_IMAGE}`;
     }
   }
-  const pageUrl = `${base}${path}`;
+  const pageUrl = `${base}${path}${cardParams.size ? `?${cardParams.toString()}` : ''}`;
   return {
     title,
     description,
@@ -77,11 +104,14 @@ export async function generateMetadata({ params, searchParams }: {
   };
 }
 
-export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[] }> }) {
+export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[]; sig?: string | string[] }> }) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
   const app = await getApp(slug);
-  const title = sanitizePlainText(query.title, 90) || app?.display_name || 'CSDA Baguio';
-  const description = sanitizePlainText(query.desc, 160) || DEFAULT_DESCRIPTION;
+  const customTitle = sanitizePlainText(query.title, 90);
+  const customDescription = sanitizePlainText(query.desc, 160);
+  const signedCopy = verifyCardSignature(slug, customTitle, customDescription, query.sig);
+  const title = signedCopy && customTitle ? customTitle : app?.display_name || 'CSDA Baguio';
+  const description = signedCopy && customDescription ? customDescription : DEFAULT_DESCRIPTION;
   const requestedChannel = sanitizePlainText(query.channel, 24).toLowerCase();
   const channel = ['facebook', 'instagram', 'tiktok', 'messenger'].includes(requestedChannel) ? requestedChannel : '';
   return (

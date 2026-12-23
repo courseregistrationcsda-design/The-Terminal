@@ -10,12 +10,24 @@ type ActivationState = 'Checking' | 'NeedsActivation' | 'Activating' | 'Active';
 const CHANNELS: Channel[] = ['Facebook', 'Instagram', 'TikTok', 'Messenger'];
 const COLORS = ['#0F766E', '#1D4ED8', '#BE123C', '#6D28D9', '#0F172A'];
 const SOURCE_EMAIL = 'courseregistration.csda@gmail.com';
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://theterminal-lake.vercel.app';
+const FALLBACK_BASE_URL = 'https://theterminal-lake.vercel.app';
+function resolveBaseUrl() {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (!configured) return FALLBACK_BASE_URL;
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) return parsed.origin;
+  } catch {}
+  return FALLBACK_BASE_URL;
+}
+const BASE_URL = resolveBaseUrl();
+const PREVIEW_HOST = new URL(BASE_URL).host;
 const DEFAULT_SUBTITLE = 'Tap to inquire & reserve your slot • Baguio City';
 const buttonBase = 'inline-flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60';
 
 export default function SocialMediaCatcherTab() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const generatedPosterCache = useRef(new Map<string, string>());
   const [apps, setApps] = useState<RegisteredApp[]>([]);
   const [activation, setActivation] = useState<ActivationState>('Checking');
   const [appId, setAppId] = useState('');
@@ -28,6 +40,7 @@ export default function SocialMediaCatcherTab() {
   const [previewMode, setPreviewMode] = useState<PreviewMode>('FacebookFeedCard');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
+  const [shareLink, setShareLink] = useState('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -37,12 +50,14 @@ export default function SocialMediaCatcherTab() {
         const response = await fetch('/api/registered-apps', { credentials: 'same-origin', cache: 'no-store' });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'Unable to load registered apps.');
-        const activeApps = (Array.isArray(result.apps) ? result.apps : []).filter((app: RegisteredApp) => app.is_active === true);
+        const registeredApps = Array.isArray(result.apps) ? result.apps as RegisteredApp[] : [];
+        const activeApps = registeredApps.filter(app => app.is_active === true);
         if (cancelled) return;
-        setApps(activeApps);
-        const firstId = activeApps.some((app: RegisteredApp) => app.app_id === 'social-inquiries') ? 'social-inquiries' : activeApps[0]?.app_id || '';
+        setApps(registeredApps);
+        const socialDoorway = registeredApps.find(app => app.app_id === 'social-inquiries');
+        const firstId = socialDoorway?.is_active ? 'social-inquiries' : activeApps[0]?.app_id || '';
         setAppId(firstId);
-        setActivation(activeApps.some((app: RegisteredApp) => app.app_id === 'social-inquiries') ? 'Active' : 'NeedsActivation');
+        setActivation(socialDoorway?.is_active ? 'Active' : 'NeedsActivation');
       } catch (error) {
         if (!cancelled) {
           setActivation('NeedsActivation');
@@ -54,7 +69,8 @@ export default function SocialMediaCatcherTab() {
     return () => { cancelled = true; };
   }, []);
 
-  const selectedApp = useMemo(() => apps.find(app => app.app_id === appId), [apps, appId]);
+  const activeApps = useMemo(() => apps.filter(app => app.is_active === true), [apps]);
+  const selectedApp = useMemo(() => activeApps.find(app => app.app_id === appId), [activeApps, appId]);
   const displayHeadline = headline || selectedApp?.display_name || 'Social Inquiries';
   const posterUrl = posterMode === 'UploadGraphic' && uploadedPoster ? uploadedPoster : '';
   const formLink = useMemo(() => appId ? `${BASE_URL}/c/${encodeURIComponent(appId)}` : '', [appId]);
@@ -75,32 +91,62 @@ export default function SocialMediaCatcherTab() {
     context.fillStyle = '#FFFFFF';
     context.font = '700 28px Arial, sans-serif';
     context.fillText('CORDILLERA SCHOOL OF DIGITAL ARTS', 84, 110);
-    context.font = '700 72px Arial, sans-serif';
-    const titleWords = displayHeadline.slice(0, 90);
-    const titleLines = wrapCanvasText(context, titleWords, 1000, 275);
-    titleLines.slice(0, 2).forEach((line, index) => context.fillText(line, 84, 270 + index * 86));
-    context.font = '400 34px Arial, sans-serif';
-    wrapCanvasText(context, subtitle.slice(0, 160), 1000, 65).slice(0, 2).forEach((line, index) => context.fillText(line, 84, 475 + index * 44));
-    context.font = '700 24px Arial, sans-serif';
-    context.fillText('BAGUIO CITY  ·  INQUIRE TODAY', 84, 585);
+    let headlineSize = 64;
+    let headlineLines: string[] = [];
+    do {
+      context.font = `700 ${headlineSize}px Arial, sans-serif`;
+      headlineLines = wrapCanvasText(context, displayHeadline.slice(0, 90), 1000);
+      if (headlineLines.length <= 4 || headlineSize <= 36) break;
+      headlineSize -= 4;
+    } while (headlineSize > 32);
+    const headlineLineHeight = headlineSize + 8;
+    headlineLines.forEach((line, index) => context.fillText(line, 84, 205 + index * headlineLineHeight));
+    const subtitleSize = 28;
+    context.font = `400 ${subtitleSize}px Arial, sans-serif`;
+    const subtitleLines = wrapCanvasText(context, subtitle.slice(0, 160), 1000);
+    const subtitleY = 225 + headlineLines.length * headlineLineHeight;
+    subtitleLines.forEach((line, index) => context.fillText(line, 84, subtitleY + index * 36));
+    context.font = '700 22px Arial, sans-serif';
+    context.fillText('BAGUIO CITY  ·  INQUIRE TODAY', 84, 600);
   }, [accent, displayHeadline, posterMode, subtitle]);
 
+  function resetCopiedLink() { setCopied(false); setShareLink(''); }
+
   async function activateDoorway() {
-    if (activation === 'Activating') return;
+    if (activation === 'Activating' || activation === 'Checking') return;
     setActivation('Activating');
     setStatus('Activating Social Inquiries…');
+    setCopied(false);
     try {
-      const response = await fetch('/api/registered-apps', {
-        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ app_id: 'social-inquiries', display_name: 'Social Inquiries', source_email: SOURCE_EMAIL }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok && response.status !== 409) throw new Error(result.error || 'Unable to activate the doorway.');
-      const refreshed = await fetch('/api/registered-apps', { credentials: 'same-origin', cache: 'no-store' });
-      const refreshedResult = await refreshed.json().catch(() => ({}));
-      if (!refreshed.ok) throw new Error(refreshedResult.error || 'Doorway was created but the app list could not refresh.');
-      const activeApps = (Array.isArray(refreshedResult.apps) ? refreshedResult.apps : []).filter((app: RegisteredApp) => app.is_active === true);
-      setApps(activeApps);
+      const getApps = async () => {
+        const response = await fetch('/api/registered-apps', { credentials: 'same-origin', cache: 'no-store' });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Unable to verify the Social Inquiries doorway.');
+        return Array.isArray(result.apps) ? result.apps as RegisteredApp[] : [];
+      };
+      let doorway = (await getApps()).find(app => app.app_id === 'social-inquiries');
+      if (!doorway) {
+        const response = await fetch('/api/registered-apps', {
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ app_id: 'social-inquiries', display_name: 'Social Inquiries', source_email: SOURCE_EMAIL }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok && response.status !== 409) throw new Error(result.error || 'Unable to activate the doorway.');
+      }
+      doorway = (await getApps()).find(app => app.app_id === 'social-inquiries');
+      if (!doorway) throw new Error('Social Inquiries was not found after activation.');
+      if (!doorway.is_active) {
+        const response = await fetch('/api/registered-apps', {
+          method: 'PATCH', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: doorway.id, is_active: true }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.app?.is_active !== true) throw new Error(result.error || 'Unable to reactivate the Social Inquiries doorway.');
+      }
+      const refreshedApps = await getApps();
+      doorway = refreshedApps.find(app => app.app_id === 'social-inquiries');
+      if (!doorway?.is_active) throw new Error('The Social Inquiries doorway is not active.');
+      setApps(refreshedApps);
       setAppId('social-inquiries');
       setActivation('Active');
       setHeadline('');
@@ -136,33 +182,48 @@ export default function SocialMediaCatcherTab() {
     }
   }
 
-  async function uploadGeneratedPoster() {
+  async function uploadGeneratedPoster(cacheKey: string) {
+    const cached = generatedPosterCache.current.get(cacheKey);
+    if (cached) return cached;
     const canvas = canvasRef.current;
     if (!canvas) throw new Error('Poster generator is not ready.');
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to render poster image.')), 'image/webp', 0.92));
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to render poster image.')), 'image/webp', 0.86));
     const file = new File([blob], 'social-inquiries-card.webp', { type: 'image/webp' });
     const form = new FormData();
     form.set('file', file);
     const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin' });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(result.error || 'Poster upload failed.');
+    generatedPosterCache.current.set(cacheKey, result.publicUrl);
     return result.publicUrl as string;
   }
 
   async function copySocialLink() {
-    if (!appId || busy) return;
+    if (!appId || busy || (posterMode === 'UploadGraphic' && !uploadedPoster)) return;
     setBusy(true);
     setCopied(false);
     setStatus('Preparing social card link…');
     try {
-      const imageUrl = posterMode === 'GenerateBrandedCard' ? await uploadGeneratedPoster() : posterUrl;
-      const params = new URLSearchParams({ channel: channel.toLowerCase(), title: displayHeadline, desc: subtitle, img: imageUrl });
+      const signatureResponse = await fetch('/api/sign-card', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ app_id: appId, title: displayHeadline, desc: subtitle }),
+      });
+      const signatureResult = await signatureResponse.json().catch(() => ({}));
+      if (!signatureResponse.ok || typeof signatureResult.sig !== 'string') throw new Error(signatureResult.error || 'Unable to sign card copy.');
+      const cacheKey = `${accent}|${displayHeadline}|${subtitle}`;
+      const imageUrl = posterMode === 'GenerateBrandedCard' ? await uploadGeneratedPoster(cacheKey) : uploadedPoster;
+      const params = new URLSearchParams({ channel: channel.toLowerCase(), title: signatureResult.title, desc: signatureResult.desc, img: imageUrl, sig: signatureResult.sig });
       const link = `${formLink}?${params.toString()}`;
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setStatus('Social card link copied.');
+      setShareLink(link);
+      try {
+        await navigator.clipboard.writeText(link);
+        setCopied(true);
+        setStatus('Social card link copied.');
+      } catch {
+        setStatus('Clipboard unavailable. Select and copy the full link below.');
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Unable to copy the social card link.');
+      setStatus(error instanceof Error ? error.message : 'Unable to prepare the social card link.');
     } finally {
       setBusy(false);
     }
@@ -180,35 +241,45 @@ export default function SocialMediaCatcherTab() {
     <div className="min-w-0 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">
       <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#0F766E]">Social publishing</p><h2 className="mt-1 text-xl font-bold text-[#1E293B]">Social Media Catcher</h2></div><span className="rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-bold text-[#334155]">{activation}</span></div>
       {activation !== 'Active' && <button type="button" disabled={activation === 'Checking' || activation === 'Activating'} onClick={() => void activateDoorway()} className="mt-5 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:opacity-60">{activation === 'Activating' ? 'Activating…' : 'Activate Social Inquiries Doorway'}</button>}
-      <label className="mt-5 block text-sm font-semibold text-[#1E293B]">Target enrolled app<select value={appId} onChange={event => { setAppId(event.target.value); setHeadline(''); setCopied(false); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/20">{apps.length ? apps.map(app => <option key={app.id} value={app.app_id}>{app.display_name}</option>) : <option value="">No active enrolled apps</option>}</select></label>
-      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Channel</legend><div className="mt-2 grid grid-cols-2 gap-2">{CHANNELS.map(item => <button key={item} type="button" aria-pressed={channel === item} onClick={() => { setChannel(item); setCopied(false); }} className={`${buttonBase} ${channel === item ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:bg-[#F1F5F9]'}`}>{item}</button>)}</div></fieldset>
-      <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Headline<input maxLength={90} value={displayHeadline} onChange={event => { setHeadline(event.target.value); setCopied(false); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
-      <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Subtitle<input maxLength={160} value={subtitle} onChange={event => { setSubtitle(event.target.value); setCopied(false); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
-      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Poster mode</legend><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" aria-pressed={posterMode === 'UploadGraphic'} onClick={() => setPosterMode('UploadGraphic')} className={`${buttonBase} ${posterMode === 'UploadGraphic' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Upload Graphic</button><button type="button" aria-pressed={posterMode === 'GenerateBrandedCard'} onClick={() => setPosterMode('GenerateBrandedCard')} className={`${buttonBase} ${posterMode === 'GenerateBrandedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Generate Branded Card</button></div></fieldset>
-      {posterMode === 'UploadGraphic' ? <label className="mt-3 block text-sm font-semibold text-[#1E293B]">Upload JPG, PNG, or WebP · max 5 MB<input type="file" accept=".webp,.png,.jpg,.jpeg,image/webp,image/png,image/jpeg" onChange={uploadFile} disabled={busy} className="mt-2 block min-h-11 w-full text-sm text-[#334155] file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-[#F1F5F9] file:px-3 file:font-semibold file:text-[#1E293B]" /></label> : <fieldset className="mt-3"><legend className="text-sm font-semibold text-[#1E293B]">Brand accent</legend><div className="mt-2 flex flex-wrap gap-2">{COLORS.map(color => <button key={color} type="button" aria-label={`Accent ${color}`} aria-pressed={accent === color} onClick={() => { setAccent(color); setCopied(false); }} className={`h-11 min-w-11 rounded-xl border-2 px-2 text-xs font-bold ${accent === color ? 'border-[#1E293B]' : 'border-white shadow ring-1 ring-[#CBD5E1]'}`} style={{ backgroundColor: color, color: '#FFFFFF' }}>{color}</button>)}</div><p className="mt-2 text-xs text-[#475569]">Generated as a crisp 1200 × 630 WebP card.</p></fieldset>}
+      <label className="mt-5 block text-sm font-semibold text-[#1E293B]">Target enrolled app<select value={appId} disabled={busy} onChange={event => { setAppId(event.target.value); setHeadline(''); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/20">{activeApps.length ? activeApps.map(app => <option key={app.id} value={app.app_id}>{app.display_name}</option>) : <option value="">No active enrolled apps</option>}</select></label>
+      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Channel</legend><div className="mt-2 grid grid-cols-2 gap-2">{CHANNELS.map(item => <button key={item} type="button" disabled={busy} aria-pressed={channel === item} onClick={() => { setChannel(item); resetCopiedLink(); }} className={`${buttonBase} ${channel === item ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:bg-[#F1F5F9]'}`}>{item}</button>)}</div></fieldset>
+      <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Headline<input maxLength={90} disabled={busy} value={displayHeadline} onChange={event => { setHeadline(event.target.value); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
+      <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Subtitle<input maxLength={160} disabled={busy} value={subtitle} onChange={event => { setSubtitle(event.target.value); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
+      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Poster mode</legend><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={busy} aria-pressed={posterMode === 'UploadGraphic'} onClick={() => { setPosterMode('UploadGraphic'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'UploadGraphic' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Upload Graphic</button><button type="button" disabled={busy} aria-pressed={posterMode === 'GenerateBrandedCard'} onClick={() => { setPosterMode('GenerateBrandedCard'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'GenerateBrandedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Generate Branded Card</button></div></fieldset>
+      {posterMode === 'UploadGraphic' ? <label className="mt-3 block text-sm font-semibold text-[#1E293B]">Upload JPG, PNG, or WebP · max 5 MB<input type="file" accept=".webp,.png,.jpg,.jpeg,image/webp,image/png,image/jpeg" onChange={event => { resetCopiedLink(); void uploadFile(event); }} disabled={busy} className="mt-2 block min-h-11 w-full text-sm text-[#334155] file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-[#F1F5F9] file:px-3 file:font-semibold file:text-[#1E293B]" /></label> : <fieldset className="mt-3"><legend className="text-sm font-semibold text-[#1E293B]">Brand accent</legend><div className="mt-2 flex flex-wrap gap-2">{COLORS.map(color => <button key={color} type="button" disabled={busy} aria-label={`Accent ${color}`} aria-pressed={accent === color} onClick={() => { setAccent(color); resetCopiedLink(); }} className={`h-11 min-w-11 rounded-xl border-2 px-2 text-xs font-bold ${accent === color ? 'border-[#1E293B]' : 'border-white shadow ring-1 ring-[#CBD5E1]'}`} style={{ backgroundColor: color, color: '#FFFFFF' }}>{color}</button>)}</div><p className="mt-2 text-xs text-[#475569]">Generated as a crisp 1200 × 630 WebP card.</p></fieldset>}
       <label className="mt-4 block text-xs font-semibold text-[#475569]">Destination preview<input readOnly value={formLink} className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>
-      <button type="button" disabled={!appId || busy || activation === 'Activating'} onClick={() => void copySocialLink()} className="mt-4 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Preparing…' : copied ? 'Copied!' : 'Copy Social Card Link'}</button>
+      {shareLink && <label className="mt-3 block text-xs font-semibold text-[#475569]">Complete social card link<input readOnly value={shareLink} onFocus={event => event.currentTarget.select()} className="mt-1.5 min-h-11 w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>}
+      <button type="button" disabled={!appId || busy || activation === 'Activating' || (posterMode === 'UploadGraphic' && !uploadedPoster)} onClick={() => void copySocialLink()} className="mt-4 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Preparing…' : copied ? 'Copied!' : 'Copy Social Card Link'}</button>
       <ol className="mt-4 space-y-2 text-sm leading-5 text-[#334155]"><li><strong className="text-[#0F766E]">1.</strong> Paste the link in Facebook.</li><li><strong className="text-[#0F766E]">2.</strong> Wait 2 seconds for the card preview.</li><li><strong className="text-[#0F766E]">3.</strong> Erase the URL text and post.</li></ol>
       {status && <p role="status" aria-live="polite" className="mt-4 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-sm leading-5 text-[#334155]">{status}</p>}
     </div>
     <div className="min-w-0 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap gap-2"><button type="button" aria-pressed={previewMode === 'FacebookFeedCard'} onClick={() => setPreviewMode('FacebookFeedCard')} className={`${buttonBase} ${previewMode === 'FacebookFeedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Facebook Feed Card</button><button type="button" aria-pressed={previewMode === 'MobileForm375px'} onClick={() => setPreviewMode('MobileForm375px')} className={`${buttonBase} ${previewMode === 'MobileForm375px' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Mobile Form (375px)</button></div>
-      {previewMode === 'FacebookFeedCard' ? <div className="mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-sm"><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={1200} height={630} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center p-5 text-center text-sm font-semibold text-white">Upload a graphic to preview it here.</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{new URL(BASE_URL).host}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div> : phonePreview}
+      <div className={`${previewMode === 'FacebookFeedCard' ? '' : 'hidden'} mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-sm`}><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={1200} height={630} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center p-5 text-center text-sm font-semibold text-white">Upload a graphic to preview it here.</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{PREVIEW_HOST}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div>{previewMode === 'MobileForm375px' && <div className="mt-5">{phonePreview}</div>}
       <p className="mt-4 break-all text-xs text-[#475569]">{formLink}</p>
     </div>
   </section>;
 }
 
-function wrapCanvasText(context: CanvasRenderingContext2D, text: string, maxWidth: number, lineHeight: number) {
+function wrapCanvasText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && context.measureText(candidate).width > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else line = candidate;
+    if (context.measureText(word).width <= maxWidth) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && context.measureText(candidate).width > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else line = candidate;
+      continue;
+    }
+    for (const character of Array.from(word)) {
+      if (line && context.measureText(`${line}${character}`).width > maxWidth) {
+        lines.push(line);
+        line = character;
+      } else line += character;
+    }
   }
   if (line) lines.push(line);
   return lines.length ? lines : [''];
