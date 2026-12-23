@@ -39,10 +39,12 @@ export default function SocialMediaCatcherTab() {
   const [uploadedPoster, setUploadedPoster] = useState('');
   const [localPosterPreview, setLocalPosterPreview] = useState('');
   const previewUrlRef = useRef('');
+  const uploadSequenceRef = useRef(0);
   const [previewMode, setPreviewMode] = useState<PreviewMode>('FacebookFeedCard');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [shareLink, setShareLink] = useState('');
+  const [fallbackLink, setFallbackLink] = useState('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -113,7 +115,7 @@ export default function SocialMediaCatcherTab() {
     context.fillText('BAGUIO CITY  ·  INQUIRE TODAY', 84, 600);
   }, [accent, displayHeadline, posterMode, subtitle]);
 
-  function resetCopiedLink() { setCopied(false); setShareLink(''); }
+  function resetCopiedLink() { setCopied(false); setShareLink(''); setFallbackLink(''); }
 
   async function activateDoorway() {
     if (activation === 'Activating' || activation === 'Checking') return;
@@ -164,6 +166,7 @@ export default function SocialMediaCatcherTab() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    const uploadSequence = ++uploadSequenceRef.current;
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     const localUrl = URL.createObjectURL(file);
     previewUrlRef.current = localUrl;
@@ -176,8 +179,8 @@ export default function SocialMediaCatcherTab() {
     setBusy(true);
     setStatus('Uploading poster...');
     try {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1200 / bitmap.width);
+      const bitmap = await createImageBitmap(file, { resizeWidth: 1200, resizeHeight: 1200, resizeQuality: 'high' });
+      const scale = Math.min(1, 1200 / bitmap.width, 1200 / bitmap.height);
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -186,19 +189,25 @@ export default function SocialMediaCatcherTab() {
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close();
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to convert image to WebP.')), 'image/webp', 0.86));
+      if (blob.type !== 'image/webp') throw new Error('WebP conversion is unavailable in this browser.');
       const form = new FormData();
       form.set('file', new File([blob], 'social-poster.webp', { type: 'image/webp' }));
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 15000);
-      const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal }).finally(() => window.clearTimeout(timeout));
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(result.error || 'Graphic upload failed.');
+      let response: Response;
+      let result: Record<string, unknown>;
+      try {
+        response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal });
+        result = await response.json().catch(() => ({}));
+      } finally { window.clearTimeout(timeout); }
+      if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'Graphic upload failed.');
+      if (uploadSequence !== uploadSequenceRef.current) return;
       setUploadedPoster(result.publicUrl);
       setStatus('Poster ready');
     } catch (error) {
-      setStatus(error instanceof DOMException && error.name === 'AbortError' ? 'Poster upload timed out. Please try again.' : error instanceof Error ? error.message : 'Graphic upload failed.');
+      if (uploadSequence === uploadSequenceRef.current) setStatus(error instanceof DOMException && error.name === 'AbortError' ? 'Poster upload timed out. Please try again.' : error instanceof Error ? error.message : 'Graphic upload failed.');
     } finally {
-      setBusy(false);
+      if (uploadSequence === uploadSequenceRef.current) setBusy(false);
     }
   }
 
@@ -208,14 +217,19 @@ export default function SocialMediaCatcherTab() {
     const canvas = canvasRef.current;
     if (!canvas) throw new Error('Poster generator is not ready.');
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to render poster image.')), 'image/webp', 0.86));
+    if (blob.type !== 'image/webp') throw new Error('WebP conversion is unavailable in this browser.');
     const file = new File([blob], 'social-inquiries-card.webp', { type: 'image/webp' });
     const form = new FormData();
     form.set('file', file);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
-    const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal }).finally(() => window.clearTimeout(timeout));
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(result.error || 'Poster upload failed.');
+    let response: Response;
+    let result: Record<string, unknown>;
+    try {
+      response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal });
+      result = await response.json().catch(() => ({}));
+    } finally { window.clearTimeout(timeout); }
+    if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'Poster upload failed.');
     generatedPosterCache.current.set(cacheKey, result.publicUrl);
     return result.publicUrl as string;
   }
@@ -253,7 +267,7 @@ export default function SocialMediaCatcherTab() {
 
   const cardImage = posterMode === 'GenerateBrandedCard' ? undefined : posterUrl || undefined;
   function toggleChannel(item: Channel) { setSelectedChannels(current => current.length === 1 && current.includes(item) ? current : current.includes(item) ? current.filter(value => value !== item) : [...current, item]); resetCopiedLink(); }
-  function copyLink(link: string) { void navigator.clipboard.writeText(link).then(() => setStatus('Social card link copied.'), () => { setShareLink(link); setStatus('Clipboard unavailable. Select and copy the full link below.'); }); }
+  function copyLink(link: string) { if (!navigator.clipboard?.writeText) { setFallbackLink(link); setStatus('Clipboard unavailable. Select and copy the full link below.'); return; } void navigator.clipboard.writeText(link).then(() => setStatus('Social card link copied.'), () => { setFallbackLink(link); setStatus('Clipboard unavailable. Select and copy the full link below.'); }); }
   const quickLinks = useMemo(() => { if (selectedChannels.length < 2 || !shareLink) return []; return [{ name: `Unified (${selectedChannels.length} channels)`, href: shareLink }, ...selectedChannels.map(item => { const itemUrl = new URL(shareLink); itemUrl.searchParams.delete('channels'); itemUrl.searchParams.set('channel', item); return { name: item[0].toUpperCase() + item.slice(1), href: itemUrl.toString() }; })]; }, [selectedChannels, shareLink]);
   const phonePreview = <div className="mx-auto w-full max-w-[375px] overflow-hidden rounded-[2rem] border-[7px] border-[#0F172A] bg-white shadow-lg">
     <div className="h-5 bg-[#0F172A]" />
@@ -273,7 +287,7 @@ export default function SocialMediaCatcherTab() {
       <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Poster mode</legend><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={busy} aria-pressed={posterMode === 'UploadGraphic'} onClick={() => { setPosterMode('UploadGraphic'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'UploadGraphic' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Upload Graphic</button><button type="button" disabled={busy} aria-pressed={posterMode === 'GenerateBrandedCard'} onClick={() => { setPosterMode('GenerateBrandedCard'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'GenerateBrandedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Generate Branded Card</button></div></fieldset>
       {posterMode === 'UploadGraphic' ? <label className="mt-3 block text-sm font-semibold text-[#1E293B]">Upload JPG, PNG, or WebP · max 5 MB<input type="file" accept=".webp,.png,.jpg,.jpeg,image/webp,image/png,image/jpeg" onChange={event => { resetCopiedLink(); void uploadFile(event); }} disabled={busy} className="mt-2 block min-h-11 w-full text-sm text-[#334155] file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-[#F1F5F9] file:px-3 file:font-semibold file:text-[#1E293B]" /></label> : <fieldset className="mt-3"><legend className="text-sm font-semibold text-[#1E293B]">Brand accent</legend><div className="mt-2 flex flex-wrap gap-2">{COLORS.map(color => <button key={color} type="button" disabled={busy} aria-label={`Accent ${color}`} aria-pressed={accent === color} onClick={() => { setAccent(color); resetCopiedLink(); }} className={`h-11 min-w-11 rounded-xl border-2 px-2 text-xs font-bold ${accent === color ? 'border-[#1E293B]' : 'border-white shadow ring-1 ring-[#CBD5E1]'}`} style={{ backgroundColor: color, color: '#FFFFFF' }}>{color}</button>)}</div><p className="mt-2 text-xs text-[#475569]">Generated as a crisp 1200 × 630 WebP card.</p></fieldset>}
       <label className="mt-4 block text-xs font-semibold text-[#475569]">Destination preview<input readOnly value={formLink} className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>
-      {shareLink && <label className="mt-3 block text-xs font-semibold text-[#475569]">Complete social card link<input readOnly value={shareLink} onFocus={event => event.currentTarget.select()} className="mt-1.5 min-h-11 w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>}
+      {(fallbackLink || shareLink) && <label className="mt-3 block text-xs font-semibold text-[#475569]">Complete social card link<input readOnly value={fallbackLink || shareLink} onFocus={event => event.currentTarget.select()} className="mt-1.5 min-h-11 w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>}
       <button type="button" disabled={!appId || busy || activation === 'Activating' || (posterMode === 'UploadGraphic' && !uploadedPoster)} onClick={() => void copySocialLink()} className="mt-4 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Preparing…' : copied ? 'Copied!' : 'Copy Social Card Link'}</button>
       {quickLinks.length > 0 && <div className="mt-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3"><p className="text-sm font-semibold text-[#1E293B]">Per-Channel Quick Links</p><div className="mt-2 flex flex-wrap gap-2">{quickLinks.map(item => <button key={item.name} type="button" onClick={() => copyLink(item.href)} className="min-h-11 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm font-semibold capitalize text-[#1E293B]">Copy {item.name}</button>)}</div></div>}
       <ol className="mt-4 space-y-2 text-sm leading-5 text-[#334155]"><li><strong className="text-[#0F766E]">1.</strong> Paste the link in Facebook.</li><li><strong className="text-[#0F766E]">2.</strong> Wait 2 seconds for the card preview.</li><li><strong className="text-[#0F766E]">3.</strong> Erase the URL text and post.</li></ol>
