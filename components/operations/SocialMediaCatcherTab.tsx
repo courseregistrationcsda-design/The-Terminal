@@ -3,11 +3,11 @@
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 type RegisteredApp = { id: string; app_id: string; display_name: string; is_active: boolean };
-type Channel = 'Facebook' | 'Instagram' | 'TikTok' | 'Messenger';
+type Channel = 'facebook' | 'instagram' | 'tiktok' | 'messenger';
 type PosterMode = 'UploadGraphic' | 'GenerateBrandedCard';
 type PreviewMode = 'FacebookFeedCard' | 'MobileForm375px';
 type ActivationState = 'Checking' | 'NeedsActivation' | 'Activating' | 'Active';
-const CHANNELS: Channel[] = ['Facebook', 'Instagram', 'TikTok', 'Messenger'];
+const CHANNELS: Channel[] = ['facebook', 'instagram', 'tiktok', 'messenger'];
 const COLORS = ['#0F766E', '#1D4ED8', '#BE123C', '#6D28D9', '#0F172A'];
 const SOURCE_EMAIL = 'courseregistration.csda@gmail.com';
 const FALLBACK_BASE_URL = 'https://theterminal-lake.vercel.app';
@@ -31,12 +31,14 @@ export default function SocialMediaCatcherTab() {
   const [apps, setApps] = useState<RegisteredApp[]>([]);
   const [activation, setActivation] = useState<ActivationState>('Checking');
   const [appId, setAppId] = useState('');
-  const [channel, setChannel] = useState<Channel>('Facebook');
+  const [selectedChannels, setSelectedChannels] = useState<Channel[]>(['facebook']);
   const [headline, setHeadline] = useState('');
   const [subtitle, setSubtitle] = useState(DEFAULT_SUBTITLE);
   const [posterMode, setPosterMode] = useState<PosterMode>('GenerateBrandedCard');
   const [accent, setAccent] = useState(COLORS[0]);
   const [uploadedPoster, setUploadedPoster] = useState('');
+  const [localPosterPreview, setLocalPosterPreview] = useState('');
+  const previewUrlRef = useRef('');
   const [previewMode, setPreviewMode] = useState<PreviewMode>('FacebookFeedCard');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -72,7 +74,8 @@ export default function SocialMediaCatcherTab() {
   const activeApps = useMemo(() => apps.filter(app => app.is_active === true), [apps]);
   const selectedApp = useMemo(() => activeApps.find(app => app.app_id === appId), [activeApps, appId]);
   const displayHeadline = headline || selectedApp?.display_name || 'Social Inquiries';
-  const posterUrl = posterMode === 'UploadGraphic' && uploadedPoster ? uploadedPoster : '';
+  const posterUrl = posterMode === 'UploadGraphic' ? localPosterPreview || uploadedPoster : '';
+  useEffect(() => () => { if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current); }, []);
   const formLink = useMemo(() => appId ? `${BASE_URL}/c/${encodeURIComponent(appId)}` : '', [appId]);
 
   useEffect(() => {
@@ -161,22 +164,39 @@ export default function SocialMediaCatcherTab() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    const localUrl = URL.createObjectURL(file);
+    previewUrlRef.current = localUrl;
+    setLocalPosterPreview(localUrl);
+    setUploadedPoster('');
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !/\.(jpe?g|png|webp)$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
       setStatus('Choose a JPG, PNG, or WebP image up to 5 MB.');
       return;
     }
     setBusy(true);
-    setStatus('Uploading graphic…');
+    setStatus('Uploading poster...');
     try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1200 / bitmap.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to prepare image for upload.');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to convert image to WebP.')), 'image/webp', 0.86));
       const form = new FormData();
-      form.set('file', file);
-      const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin' });
+      form.set('file', new File([blob], 'social-poster.webp', { type: 'image/webp' }));
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
+      const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal }).finally(() => window.clearTimeout(timeout));
       const result = await response.json().catch(() => ({}));
       if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(result.error || 'Graphic upload failed.');
       setUploadedPoster(result.publicUrl);
-      setStatus('Graphic uploaded and ready to preview.');
+      setStatus('Poster ready');
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Graphic upload failed.');
+      setStatus(error instanceof DOMException && error.name === 'AbortError' ? 'Poster upload timed out. Please try again.' : error instanceof Error ? error.message : 'Graphic upload failed.');
     } finally {
       setBusy(false);
     }
@@ -191,7 +211,9 @@ export default function SocialMediaCatcherTab() {
     const file = new File([blob], 'social-inquiries-card.webp', { type: 'image/webp' });
     const form = new FormData();
     form.set('file', file);
-    const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin' });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const response = await fetch('/api/upload-poster', { method: 'POST', body: form, credentials: 'same-origin', signal: controller.signal }).finally(() => window.clearTimeout(timeout));
     const result = await response.json().catch(() => ({}));
     if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(result.error || 'Poster upload failed.');
     generatedPosterCache.current.set(cacheKey, result.publicUrl);
@@ -212,7 +234,7 @@ export default function SocialMediaCatcherTab() {
       if (!signatureResponse.ok || typeof signatureResult.sig !== 'string') throw new Error(signatureResult.error || 'Unable to sign card copy.');
       const cacheKey = `${accent}|${displayHeadline}|${subtitle}`;
       const imageUrl = posterMode === 'GenerateBrandedCard' ? await uploadGeneratedPoster(cacheKey) : uploadedPoster;
-      const params = new URLSearchParams({ channel: channel.toLowerCase(), title: signatureResult.title, desc: signatureResult.desc, img: imageUrl, sig: signatureResult.sig });
+      const params = new URLSearchParams({ ...(selectedChannels.length > 1 ? { channels: selectedChannels.join(',') } : { channel: selectedChannels[0] }), title: signatureResult.title, desc: signatureResult.desc, img: imageUrl, sig: signatureResult.sig });
       const link = `${formLink}?${params.toString()}`;
       setShareLink(link);
       try {
@@ -230,9 +252,12 @@ export default function SocialMediaCatcherTab() {
   }
 
   const cardImage = posterMode === 'GenerateBrandedCard' ? undefined : posterUrl || undefined;
+  function toggleChannel(item: Channel) { setSelectedChannels(current => current.length === 1 && current.includes(item) ? current : current.includes(item) ? current.filter(value => value !== item) : [...current, item]); resetCopiedLink(); }
+  function copyLink(link: string) { void navigator.clipboard.writeText(link).then(() => setStatus('Social card link copied.'), () => { setShareLink(link); setStatus('Clipboard unavailable. Select and copy the full link below.'); }); }
+  const quickLinks = useMemo(() => { if (selectedChannels.length < 2 || !shareLink) return []; return [{ name: `Unified (${selectedChannels.length} channels)`, href: shareLink }, ...selectedChannels.map(item => { const itemUrl = new URL(shareLink); itemUrl.searchParams.delete('channels'); itemUrl.searchParams.set('channel', item); return { name: item[0].toUpperCase() + item.slice(1), href: itemUrl.toString() }; })]; }, [selectedChannels, shareLink]);
   const phonePreview = <div className="mx-auto w-full max-w-[375px] overflow-hidden rounded-[2rem] border-[7px] border-[#0F172A] bg-white shadow-lg">
     <div className="h-5 bg-[#0F172A]" />
-    <div className="px-5 py-6"><p className="text-center text-xs font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p><h3 className="mt-3 break-words text-center text-xl font-bold leading-tight text-[#1E293B]">{displayHeadline}</h3><p className="mt-2 break-words text-center text-sm leading-6 text-[#475569]">{subtitle}</p><p className="mx-auto mt-3 w-fit rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</p>
+    <div className="px-5 py-6"><p className="text-center text-xs font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p><h3 className="mt-3 break-words text-center text-xl font-bold leading-tight text-[#1E293B]">{displayHeadline}</h3><p className="mt-2 break-words text-center text-sm leading-6 text-[#475569]">{subtitle}</p><div className="mx-auto mt-3 flex flex-wrap justify-center gap-1">{selectedChannels.map(item => <span key={item} className="rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{item}</span>)}</div>
       <div className="mt-5 space-y-3"><div><span className="text-xs font-semibold text-[#1E293B]">Full Name *</span><div className="mt-1 h-11 rounded-lg border border-[#CBD5E1]" /></div><div className="grid grid-cols-2 gap-2"><div><span className="text-xs font-semibold text-[#1E293B]">Mobile Number</span><div className="mt-1 h-11 rounded-lg border border-[#CBD5E1]" /></div><div><span className="text-xs font-semibold text-[#1E293B]">Email Address</span><div className="mt-1 h-11 rounded-lg border border-[#CBD5E1]" /></div></div><div><span className="text-xs font-semibold text-[#1E293B]">Question / Course Interest *</span><div className="mt-1 h-20 rounded-lg border border-[#CBD5E1]" /></div><div className="flex min-h-11 items-center justify-center rounded-xl bg-[#0F766E] px-3 text-sm font-bold text-white">Send Inquiry</div></div>
     </div><div className="h-5 bg-[#0F172A]" />
   </div>;
@@ -242,7 +267,7 @@ export default function SocialMediaCatcherTab() {
       <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#0F766E]">Social publishing</p><h2 className="mt-1 text-xl font-bold text-[#1E293B]">Social Media Catcher</h2></div><span className="rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-bold text-[#334155]">{activation}</span></div>
       {activation !== 'Active' && <button type="button" disabled={activation === 'Checking' || activation === 'Activating'} onClick={() => void activateDoorway()} className="mt-5 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:opacity-60">{activation === 'Activating' ? 'Activating…' : 'Activate Social Inquiries Doorway'}</button>}
       <label className="mt-5 block text-sm font-semibold text-[#1E293B]">Target enrolled app<select value={appId} disabled={busy} onChange={event => { setAppId(event.target.value); setHeadline(''); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/20">{activeApps.length ? activeApps.map(app => <option key={app.id} value={app.app_id}>{app.display_name}</option>) : <option value="">No active enrolled apps</option>}</select></label>
-      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Channel</legend><div className="mt-2 grid grid-cols-2 gap-2">{CHANNELS.map(item => <button key={item} type="button" disabled={busy} aria-pressed={channel === item} onClick={() => { setChannel(item); resetCopiedLink(); }} className={`${buttonBase} ${channel === item ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:bg-[#F1F5F9]'}`}>{item}</button>)}</div></fieldset>
+      <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Channels</legend><div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={busy} aria-pressed={selectedChannels.length === CHANNELS.length} onClick={() => { setSelectedChannels(selectedChannels.length === CHANNELS.length ? ['facebook'] : [...CHANNELS]); resetCopiedLink(); }} className={`${buttonBase} ${selectedChannels.length === CHANNELS.length ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Select All</button>{CHANNELS.map(item => <button key={item} type="button" disabled={busy} aria-pressed={selectedChannels.includes(item)} onClick={() => toggleChannel(item)} className={`${buttonBase} capitalize ${selectedChannels.includes(item) ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:bg-[#F1F5F9]'}`}>{item}</button>)}</div></fieldset>
       <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Headline<input maxLength={90} disabled={busy} value={displayHeadline} onChange={event => { setHeadline(event.target.value); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
       <label className="mt-4 block text-sm font-semibold text-[#1E293B]">Card Subtitle<input maxLength={160} disabled={busy} value={subtitle} onChange={event => { setSubtitle(event.target.value); resetCopiedLink(); }} className="mt-2 min-h-11 w-full rounded-xl border border-[#CBD5E1] px-3 text-sm text-[#1E293B] outline-none focus:border-[#0F766E]" /></label>
       <fieldset className="mt-4"><legend className="text-sm font-semibold text-[#1E293B]">Poster mode</legend><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={busy} aria-pressed={posterMode === 'UploadGraphic'} onClick={() => { setPosterMode('UploadGraphic'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'UploadGraphic' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Upload Graphic</button><button type="button" disabled={busy} aria-pressed={posterMode === 'GenerateBrandedCard'} onClick={() => { setPosterMode('GenerateBrandedCard'); resetCopiedLink(); }} className={`${buttonBase} ${posterMode === 'GenerateBrandedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Generate Branded Card</button></div></fieldset>
@@ -250,12 +275,13 @@ export default function SocialMediaCatcherTab() {
       <label className="mt-4 block text-xs font-semibold text-[#475569]">Destination preview<input readOnly value={formLink} className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>
       {shareLink && <label className="mt-3 block text-xs font-semibold text-[#475569]">Complete social card link<input readOnly value={shareLink} onFocus={event => event.currentTarget.select()} className="mt-1.5 min-h-11 w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#334155]" /></label>}
       <button type="button" disabled={!appId || busy || activation === 'Activating' || (posterMode === 'UploadGraphic' && !uploadedPoster)} onClick={() => void copySocialLink()} className="mt-4 min-h-11 w-full rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-bold text-white hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Preparing…' : copied ? 'Copied!' : 'Copy Social Card Link'}</button>
+      {quickLinks.length > 0 && <div className="mt-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3"><p className="text-sm font-semibold text-[#1E293B]">Per-Channel Quick Links</p><div className="mt-2 flex flex-wrap gap-2">{quickLinks.map(item => <button key={item.name} type="button" onClick={() => copyLink(item.href)} className="min-h-11 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm font-semibold capitalize text-[#1E293B]">Copy {item.name}</button>)}</div></div>}
       <ol className="mt-4 space-y-2 text-sm leading-5 text-[#334155]"><li><strong className="text-[#0F766E]">1.</strong> Paste the link in Facebook.</li><li><strong className="text-[#0F766E]">2.</strong> Wait 2 seconds for the card preview.</li><li><strong className="text-[#0F766E]">3.</strong> Erase the URL text and post.</li></ol>
-      {status && <p role="status" aria-live="polite" className="mt-4 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-sm leading-5 text-[#334155]">{status}</p>}
+      {status && <p role="status" aria-live="polite" className={`mt-4 rounded-xl border px-3 py-2.5 text-sm leading-5 ${/failed|unable|error|timed out/i.test(status) ? 'border-red-200 bg-red-50 text-[#B91C1C]' : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#334155]'}`}>{status}</p>}
     </div>
     <div className="min-w-0 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap gap-2"><button type="button" aria-pressed={previewMode === 'FacebookFeedCard'} onClick={() => setPreviewMode('FacebookFeedCard')} className={`${buttonBase} ${previewMode === 'FacebookFeedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Facebook Feed Card</button><button type="button" aria-pressed={previewMode === 'MobileForm375px'} onClick={() => setPreviewMode('MobileForm375px')} className={`${buttonBase} ${previewMode === 'MobileForm375px' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Mobile Form (375px)</button></div>
-      <div className={`${previewMode === 'FacebookFeedCard' ? '' : 'hidden'} mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-sm`}><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={1200} height={630} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center p-5 text-center text-sm font-semibold text-white">Upload a graphic to preview it here.</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{PREVIEW_HOST}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div>{previewMode === 'MobileForm375px' && <div className="mt-5">{phonePreview}</div>}
+      <div className={`${previewMode === 'FacebookFeedCard' ? '' : 'hidden'} mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-sm`}><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={1200} height={630} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center border-2 border-dashed border-[#94A3B8] bg-[#F8FAFC] p-5 text-center text-sm font-semibold text-[#334155]">Select a JPG, PNG, or WebP image on the left to preview your 1200×630 card</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{PREVIEW_HOST}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div>{previewMode === 'MobileForm375px' && <div className="mt-5">{phonePreview}</div>}
       <p className="mt-4 break-all text-xs text-[#475569]">{formLink}</p>
     </div>
   </section>;

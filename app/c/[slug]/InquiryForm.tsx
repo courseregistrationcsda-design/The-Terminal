@@ -4,19 +4,21 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 
 type FormState = 'Idle' | 'Submitting' | 'Success' | 'ValidationError' | 'NetworkTimeout';
 
-export default function InquiryForm({ program }: { program: string }) {
+export default function InquiryForm({ program, channels: initialChannels }: { program: string; channels: string }) {
   const [state, setState] = useState<FormState>('Idle');
   const [message, setMessage] = useState('');
-  const [channel, setChannel] = useState('facebook');
+  const [channel, setChannel] = useState(initialChannels || 'facebook');
   const [poster, setPoster] = useState('');
   const submitting = useRef(false);
   const pendingReference = useRef('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    setChannel(params.get('channel')?.trim() || 'facebook');
+    const allowlist = ['facebook', 'instagram', 'tiktok', 'messenger'];
+    const values = (params.get('channels') || params.get('channel') || initialChannels || 'facebook').split(',').map(value => value.trim().toLowerCase()).filter(value => allowlist.includes(value));
+    setChannel([...new Set(values)].join(',') || 'facebook');
     setPoster(params.get('poster')?.trim() || params.get('img')?.trim() || '');
-  }, []);
+  }, [initialChannels]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
