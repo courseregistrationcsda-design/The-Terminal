@@ -13,8 +13,27 @@ export function getTerminalTheme(themeId: string) {
   return TERMINAL_THEMES.find(theme => theme.id === themeId) || TERMINAL_THEMES[0];
 }
 
+function relativeLuminance(hex: string) {
+  const channels = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+}
+
+function contrastRatio(foreground: string, background: string) {
+  const a = relativeLuminance(foreground);
+  const b = relativeLuminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function badgeForeground(theme: typeof TERMINAL_THEMES[number]) {
+  if (contrastRatio(theme.primary, theme.secondary) >= 4.5) return theme.primary;
+  if (contrastRatio(theme.ink, theme.secondary) >= 4.5) return theme.ink;
+  return '#FFFFFF';
+}
+
 export function terminalThemeCssVariables(themeId: string): Record<string, string> {
   const theme = getTerminalTheme(themeId);
+  const badgeForegroundColor = badgeForeground(theme);
   return {
     '--terminal-primary': theme.primary,
     '--terminal-secondary': theme.secondary,
@@ -27,6 +46,6 @@ export function terminalThemeCssVariables(themeId: string): Record<string, strin
     '--brand-secondary': theme.ink,
     '--brand-tint': theme.secondary,
     '--brand-contrast-text': theme.primary === '#FF5804' ? theme.ink : theme.badgeText,
-    '--brand-badge-text': theme.primary === '#FF5804' ? theme.ink : theme.primary,
+    '--brand-badge-text': badgeForegroundColor,
   };
 }
