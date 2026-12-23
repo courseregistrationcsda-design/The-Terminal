@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { createClient } from '@supabase/supabase-js';
 import { generateWeeklyStaffCode, hashWeeklyStaffCode, STAFF_CODE_TTL_MS, STAFF_SESSION_COOKIE, verifyStaffSession, verifyWeeklyStaffCode } from '@/lib/staffAuth';
 
+import { safeDateFormat } from '@/lib/safeDateFormat';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_STAFF_FIELDS = 'id,full_name,email,role,is_active,otp_expires_at,last_login_at,created_at';
 
@@ -26,7 +27,7 @@ function escapeHtml(value: string) {
 }
 
 async function emailWeeklyCode(email: string, fullName: string, code: string, expiresAt: Date, welcome = false) {
-  const formattedExpiry = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Manila' }).format(expiresAt);
+  const formattedExpiry = safeDateFormat(expiresAt, { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Manila' }, 'en-PH', '');
   const subject = welcome ? 'Welcome to The Terminal — Your Weekly Access Code' : 'CSDA Terminal — Your New Weekly Access Code';
   const text = `${welcome ? `Welcome to The Terminal, ${fullName}.` : `Hello ${fullName},`}\n\nYour Weekly Terminal Access Code is ${code}. It expires ${formattedExpiry} Philippine Time.\n\nIf you did not expect this message, contact the CSDA Owner.`;
   const safeName = escapeHtml(fullName);

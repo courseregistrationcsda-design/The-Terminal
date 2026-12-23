@@ -11,6 +11,7 @@ import {
   verifyOwnerCode,
   verifyWeeklyStaffCode,
 } from '@/lib/staffAuth';
+import { safeDateFormat } from '@/lib/safeDateFormat';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
@@ -116,7 +117,7 @@ function escapeHtml(value: string) {
 }
 
 async function sendStaffCode(email: string, fullName: string, code: string, expiresAt: Date) {
-  const expiration = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Manila' }).format(expiresAt);
+  const expiration = safeDateFormat(expiresAt, { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Manila' }, 'en-PH', '');
   const subject = 'CSDA Terminal — Weekly Terminal Access Code';
   const text = `Hello ${fullName},\n\nYour Weekly Terminal Access Code is ${code}. It is valid until ${expiration} Philippine Time.\n\nIf you did not request this code, you can ignore this message.`;
   const safeName = escapeHtml(fullName);

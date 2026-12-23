@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { safeDateFormat } from '@/lib/safeDateFormat';
 type Audience = { id: string; name: string; description?: string | null; contact_count: number; valid_row_count?: number; created_at: string; sample_contacts?: Contact[]; skipped_count?: number; detected_columns?: string[] };
 type Contact = { name: string; email: string };
 type Hotspot = { id: string; label: string; url: string; xPct: number; yPct: number; wPct: number; hPct: number };
@@ -318,7 +319,7 @@ export default function BannerEmailStudio({ activeTab, onTabChange, onCampaignLa
           {contacts.length>0&&<p className="mt-3 text-xs text-slate-600">{contacts.length} valid · {skipped} skipped</p>}{message&&<p role="status" className="mt-3 text-sm text-slate-700">{message}</p>}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5"><h3 className="text-base font-semibold text-slate-900">CSV Audiences</h3><div className="mt-3 divide-y divide-slate-100">
-          {audiences.map((audience)=><article key={audience.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"><div className="min-w-0"><button type="button" onClick={()=>void inspectAudience(audience)} className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:underline">{audience.name}</button><p className="mt-1 text-xs text-slate-500">{audience.contact_count} valid · {audience.skipped_count||0} skipped · {new Date(audience.created_at).toLocaleDateString()}</p></div>{confirmId===audience.id?<span className="flex gap-1"><button type="button" onClick={()=>void deleteAudience(audience.id)} className="rounded-md bg-rose-700 px-2 py-1 text-xs text-white">Confirm</button><button type="button" onClick={()=>setConfirmId('')} className="rounded-md border px-2 py-1 text-xs">Cancel</button></span>:<button type="button" onClick={()=>setConfirmId(audience.id)} className="shrink-0 rounded-md border border-rose-200 px-2 py-1 text-xs font-medium text-rose-700">Delete CSV</button>}</article>)}
+          {audiences.map((audience)=><article key={audience.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"><div className="min-w-0"><button type="button" onClick={()=>void inspectAudience(audience)} className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:underline">{audience.name}</button><p className="mt-1 text-xs text-slate-500">{audience.contact_count} valid · {audience.skipped_count||0} skipped · {safeDateFormat(audience.created_at)}</p></div>{confirmId===audience.id?<span className="flex gap-1"><button type="button" onClick={()=>void deleteAudience(audience.id)} className="rounded-md bg-rose-700 px-2 py-1 text-xs text-white">Confirm</button><button type="button" onClick={()=>setConfirmId('')} className="rounded-md border px-2 py-1 text-xs">Cancel</button></span>:<button type="button" onClick={()=>setConfirmId(audience.id)} className="shrink-0 rounded-md border border-rose-200 px-2 py-1 text-xs font-medium text-rose-700">Delete CSV</button>}</article>)}
           {!audiences.length&&<p className="py-3 text-sm text-slate-500">No CSV audiences uploaded.</p>}
         </div></div>
       </section>

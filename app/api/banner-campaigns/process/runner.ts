@@ -1,8 +1,9 @@
 import nodemailer from 'nodemailer';
 import { supabase } from '@/lib/supabase';
 
+import { safeDateFormat } from '@/lib/safeDateFormat';
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
-const manilaDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+const manilaDate = () => safeDateFormat(new Date(), { timeZone: 'Asia/Manila' }, 'en-CA', '');
 const PREPARATION_INTERRUPTED = 'Campaign preparation was interrupted before sending started. You can safely delete or recreate it.';
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 async function markRecipientSentWithRetry(client: typeof supabase, recipientId: string, sentAtIso: string) {
