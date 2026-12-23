@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { proofFromSessionStorage } from '@/lib/vaultProofClient';
 import { recalculateRemainingSchedule, type ScheduleTranche } from '@/lib/scheduleCascade';
 
+import { safeDateFormat } from '@/lib/safeDateFormat';
 type PaymentRow = {
   id: string;
   payment_date: string;
@@ -244,7 +245,7 @@ export default function PaymentsLedger({ submissionId, referenceId, appId, stude
       <table className="w-full min-w-[720px] text-left text-xs">
         <thead className="bg-white text-[9px] font-bold tracking-wider text-zinc-500"><tr><th className="p-2.5">DATE</th><th className="p-2.5">METHOD</th><th className="p-2.5">OR / REFERENCE #</th><th className="p-2.5 text-right">AMOUNT</th><th className="p-2.5">CONFIRMATION</th><th className="p-2.5">RECEIPT</th></tr></thead>
         <tbody>{payments.map((payment) => <tr key={payment.id} className="border-t">
-          <td className="whitespace-nowrap p-2.5">{new Date(`${payment.payment_date}T00:00:00`).toLocaleDateString()}</td>
+          <td className="whitespace-nowrap p-2.5">{safeDateFormat(`${payment.payment_date}T00:00:00`)}</td>
           <td className="p-2.5">{payment.method}</td>
           <td className="break-all p-2.5">{payment.or_reference}</td>
           <td className="whitespace-nowrap p-2.5 text-right tabular-nums">{money(Number(payment.amount) || 0)}</td>

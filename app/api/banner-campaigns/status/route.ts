@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
 
+import { safeDateFormat } from '@/lib/safeDateFormat';
 export async function GET(request: NextRequest) {
   if (!isAuthorizedRegistrarRequest(request)) return NextResponse.json({ error: 'Unauthorized — registrar login required.' }, { status: 401 });
   const [{ data: activeCampaignRows, error }, { data: recentlyCompleted, error: completedError }] = await Promise.all([
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
     supabase.from('banner_campaigns').select('id,title,sent_count,total_recipients,status,completed_at').eq('status', 'completed').gte('completed_at', new Date(Date.now() - 15 * 60 * 1000).toISOString()).order('completed_at', { ascending: false }).limit(3),
   ]);
   if (error || completedError) return NextResponse.json({ error: 'Unable to load Banner campaign status.' }, { status: 500 });
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+  const day = safeDateFormat(new Date(), { timeZone: 'Asia/Manila' }, 'en-CA', '');
   const start = new Date(`${day}T00:00:00+08:00`).toISOString();
   const nextDay = new Date(new Date(start).getTime() + 86400000).toISOString();
   const activeCampaigns = await Promise.all((activeCampaignRows || []).map(async (campaign) => {
