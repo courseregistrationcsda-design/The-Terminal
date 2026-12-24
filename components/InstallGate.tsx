@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import Image from 'next/image';
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -66,7 +65,7 @@ function EnforcedInstallGate({ children }: { children: ReactNode }) {
   return (
     <main className="install-gate-page">
       <section className="login-popout-card install-gate-card" aria-labelledby="install-gate-title">
-        <div className="install-gate-icon !bg-white" aria-hidden="true"><Image src="/terminal-emblem.svg" alt="" aria-hidden="true" width={56} height={56} className="h-14 w-14" /></div>
+        <div className="install-gate-icon" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" className="h-12 w-12"><path fill="#06090E" d="M 0 56 A 56 56 0 0 1 56 0 L 56 26 A 30 30 0 0 0 26 56 Z"/><rect x="64" y="0" width="36" height="26" fill="#12303C"/><path fill="#B55923" d="M 35 56 A 21 21 0 0 1 56 35 L 56 100 L 35 100 Z"/><circle cx="80" cy="85" r="14" fill="#B55923"/></svg></div>
         <p className="install-gate-overline">INTERNAL WORKSPACE · INSTALLATION REQUIRED</p>
         <h1 id="install-gate-title">Install The Terminal</h1>
         <p className="install-gate-subtitle">

@@ -1,5 +1,5 @@
 @tailwind base;@tailwind components;@tailwind utilities;
-:root{color-scheme:light;--terminal-primary:#C86D3B;--terminal-hover:#B35E30;--terminal-ink:#18222D;--brand-primary:#C86D3B;--brand-secondary:#18222D;--brand-contrast-text:#FFFFFF}*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#18222D;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}.scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:10px}
+:root{color-scheme:light;--terminal-primary:#B55923;--terminal-hover:#5A332F;--terminal-secondary:#2B5867;--terminal-structure:#12303C;--terminal-ink:#06090E;--terminal-muted:#322124;--terminal-border:rgba(50,33,36,0.14);--brand-primary:#B55923;--brand-secondary:#12303C;--brand-contrast-text:#FFFFFF;--terminal-action-text:#FFFFFF;--terminal-highlight-text:#FFFFFF}*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#06090E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}.scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:10px}
 
 /* ========================================================================
    THE TERMINAL — TACTILE PRESSED-DOWN, RIPPLE (+15%) & SELECTED HIGHLIGHTS
@@ -85,7 +85,7 @@
   .tactile-nav-item.is-selected,
   .tactile-nav-item[aria-current="page"] {
     background-color: #ffffff !important;
-    color: #18222D !important;
+    color: #06090E !important;
     border: 1px solid rgba(255, 255, 255, 0.95) !important;
     box-shadow:
       0 4px 12px -2px rgba(0, 0, 0, 0.08),
@@ -97,9 +97,9 @@
   .tactile-pill.is-selected,
   .tactile-pill[aria-pressed="true"],
   .tactile-btn.is-selected {
-    background-color: #C86D3B !important;
+    background-color: #12303C !important;
     color: #FFFFFF !important;
-    border-color: #C86D3B !important;
+    border-color: #12303C !important;
     box-shadow:
       0 4px 10px -1px rgba(0, 0, 0, 0.22),
       0 2px 0 rgba(0, 0, 0, 0.16) !important;
@@ -117,9 +117,9 @@
 
   .tactile-check.is-selected,
   .tactile-check[aria-checked="true"] {
-    background-color: #C86D3B !important;
+    background-color: #12303C !important;
     color: #FFFFFF !important;
-    border-color: #C86D3B !important;
+    border-color: #12303C !important;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18) !important;
   }
 
@@ -130,7 +130,7 @@
   .tactile-pill:focus-visible,
   .tactile-check:focus-visible,
   .tactile-row:focus-visible {
-    outline: 2px solid #C86D3B;
+    outline: 2px solid #2B5867;
     outline-offset: 2px;
   }
 
@@ -271,15 +271,13 @@
 }
 
 .install-gate-icon {
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   display: grid;
   place-items: center;
   margin: 0 auto 22px;
-  border-radius: 14px;
-  background: #18222D;
-  color: #fff;
-  font: 700 32px/1 Georgia, 'Times New Roman', serif;
+  border-radius: 0;
+  background: transparent;
 }
 
 .install-gate-overline {
@@ -292,7 +290,7 @@
 
 .install-gate-card h1 {
   margin: 10px 0 0;
-  color: #18222D;
+  color: #06090E;
   font-size: clamp(26px, 6vw, 32px);
   letter-spacing: -0.04em;
 }
@@ -310,7 +308,7 @@
   margin-top: 22px;
   border: 0;
   border-radius: 12px;
-  background: #C86D3B;
+  background: #B55923;
   color: #FFFFFF;
   font-size: 14px;
   font-weight: 600;
@@ -318,7 +316,7 @@
 }
 
 .install-gate-install-button:hover:not(:disabled) {
-  background: #B35E30;
+  background: #5A332F;
 }
 
 .install-gate-instructions {
@@ -338,7 +336,7 @@
 .install-gate-instructions h2 {
   margin: 0;
   font-size: 13px;
-  color: #18222D;
+  color: #06090E;
 }
 
 .install-gate-instructions p {
@@ -443,7 +441,7 @@
     justify-content: center;
     padding: 24px;
     background: #F3F4F6;
-    color: #18222D;
+    color: #06090E;
     text-align: center;
   }
 
@@ -474,22 +472,22 @@
 }
 
 .brand-primary-cta:hover:not(:disabled) {
-  background-color: var(--terminal-hover, #B35E30) !important;
+  background-color: var(--terminal-hover, #5A332F) !important;
 }
 
 .brand-workspace .tactile-btn:focus-visible,
 .brand-workspace .tactile-pill:focus-visible,
 .brand-workspace .tactile-nav-item:focus-visible {
-  outline-color: var(--brand-primary, #C86D3B);
+  outline-color: var(--terminal-secondary, #2B5867);
 }
 
 .brand-kpi-card {
-  box-shadow: inset 0 3px 0 var(--brand-primary, #C86D3B);
+  box-shadow: inset 0 3px 0 var(--brand-primary, #B55923);
 }
 
 .brand-count-badge {
   background-color: var(--brand-tint, #F4F8FA);
-  color: var(--brand-badge-text, #18222D);
+  color: var(--brand-badge-text, #322124);
 }
 
 .app-brand-badge {
@@ -512,11 +510,11 @@
   height: 6px;
   flex: 0 0 6px;
   border-radius: 50%;
-  background-color: var(--brand-primary, #C86D3B);
+  background-color: var(--brand-primary, #B55923);
 }
 
 .brand-kpi-card > div:first-child > span:last-child {
-  color: var(--brand-secondary, #18222D);
+  color: var(--brand-secondary, #12303C);
 }
 
 .install-gate-feedback {
@@ -532,21 +530,21 @@
   border: 1px solid #e5e7eb;
   border-radius: 14px;
   background: #ffffff;
-  color: #18222D;
+  color: #06090E;
   box-shadow: 0 2px 8px rgba(24, 24, 27, 0.04);
 }
 
 .enrollment-form-brand-header {
   padding: 16px 20px;
-  background: var(--brand-primary, #C86D3B);
-  color: #18222D;
+  background: var(--brand-primary, #B55923);
+  color: #FFFFFF;
   font-size: 16px;
   font-weight: 700;
 }
 
 .enrollment-form-brand-header p {
   margin: 4px 0 0;
-  color: rgba(24, 34, 45, 0.88);
+  color: rgba(255, 255, 255, 0.88);
   font-size: 11px;
   font-weight: 500;
 }
@@ -597,7 +595,7 @@
 .enrollment-total-row dd {
   margin: 0;
   overflow-wrap: anywhere;
-  color: #18222D;
+  color: #06090E;
   font-weight: 600;
 }
 
@@ -626,7 +624,7 @@
 
 .enrollment-total-row dt,
 .enrollment-total-row dd {
-  color: #18222D;
+  color: #06090E;
   font-weight: 700;
 }
 
@@ -685,7 +683,7 @@
   }
 
   .tactile-row.is-drawer-selected > td:first-child {
-    border-left: 3px solid var(--brand-primary, #C86D3B);
+    border-left: 3px solid var(--brand-primary, #B55923);
   }
 }
 
@@ -833,4 +831,121 @@
   .enrollment-print-sheet th, .enrollment-print-sheet td { padding: 3px !important; overflow-wrap: anywhere; }
   .payment-entry-form, .print\:hidden, button { display: none !important; }
   .enrollment-payment-section, .enrollment-print-sheet section, .enrollment-print-sheet footer { break-inside: avoid; }
+}
+
+
+/* Coastal & Ember palette roles across the light workspace. */
+.brand-workspace [class~="border-slate-200"],
+.brand-workspace [class*="border-[#e5e5ea]"],
+.brand-workspace [class*="border-[#E5E5EA]"] {
+  border-color: var(--terminal-border, rgba(50, 33, 36, 0.14)) !important;
+}
+
+.brand-workspace .tactile-nav-item.is-selected,
+.brand-workspace .tactile-nav-item[aria-current="page"],
+.brand-workspace .tactile-pill.is-selected,
+.brand-workspace .tactile-pill[aria-pressed="true"],
+.brand-workspace .tactile-btn.is-selected,
+.brand-workspace .tg-item[aria-pressed="true"] {
+  background-color: var(--terminal-structure, #12303C) !important;
+  border-color: var(--terminal-structure, #12303C) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace [aria-label="Operations sections"] [role="tab"][aria-selected="true"] {
+  background-color: var(--terminal-structure, #12303C) !important;
+  border-color: var(--terminal-structure, #12303C) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace [role="tab"][aria-selected="false"] {
+  color: var(--terminal-muted, #322124) !important;
+}
+
+.brand-workspace .ui-badge.terminal-status-dark,
+.brand-workspace .ui-badge.ui-badge-success {
+  background-color: var(--terminal-structure, #12303C) !important;
+  border-color: var(--terminal-structure, #12303C) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .ui-badge.terminal-status-called,
+.brand-workspace .ui-badge.ui-badge-info,
+.brand-workspace .ui-badge.ui-badge-warning {
+  background-color: var(--terminal-secondary, #2B5867) !important;
+  border-color: var(--terminal-secondary, #2B5867) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .ui-badge.terminal-status-warm,
+.brand-workspace .ui-badge.ui-badge-neutral {
+  background-color: var(--terminal-hover, #5A332F) !important;
+  border-color: var(--terminal-hover, #5A332F) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .tactile-btn--light,
+.brand-workspace .tactile-trigger--light,
+.brand-workspace .brand-secondary-cta {
+  background-color: var(--terminal-secondary, #2B5867) !important;
+  border-color: var(--terminal-secondary, #2B5867) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .tactile-btn--light:hover:not(:disabled),
+.brand-workspace .tactile-trigger--light:hover:not(:disabled),
+.brand-workspace .brand-secondary-cta:hover:not(:disabled) {
+  background-color: var(--terminal-structure, #12303C) !important;
+  border-color: var(--terminal-structure, #12303C) !important;
+}
+
+.brand-workspace .brand-primary-cta,
+.brand-workspace .action-button,
+.brand-workspace button[class~="bg-slate-900"] {
+  background-color: var(--brand-primary, #B55923) !important;
+  border-color: var(--brand-primary, #B55923) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .brand-primary-cta:hover:not(:disabled),
+.brand-workspace .action-button:hover:not(:disabled),
+.brand-workspace button[class~="bg-slate-900"]:hover:not(:disabled) {
+  background-color: var(--terminal-hover, #5A332F) !important;
+  border-color: var(--terminal-hover, #5A332F) !important;
+}
+
+.brand-workspace .action-button:focus-visible,
+.brand-workspace input:focus,
+.brand-workspace textarea:focus,
+.brand-workspace select:focus {
+  outline-color: var(--terminal-secondary, #2B5867) !important;
+  border-color: var(--terminal-secondary, #2B5867) !important;
+  box-shadow: 0 0 0 3px rgba(43, 88, 103, 0.16) !important;
+}
+
+
+/* Legacy green accents in the embedded Social Media workspace follow the app palette. */
+.brand-workspace .social-theme-surface [class*="bg-[#0F766E]"] {
+  background-color: var(--brand-primary, #B55923) !important;
+  border-color: var(--brand-primary, #B55923) !important;
+  color: #FFFFFF !important;
+}
+
+.brand-workspace .social-theme-surface [class*="border-[#0F766E]"] {
+  border-color: var(--brand-primary, #B55923) !important;
+}
+
+.brand-workspace .social-theme-surface [class*="hover:bg-[#115E59]"]:hover:not(:disabled) {
+  background-color: var(--terminal-hover, #5A332F) !important;
+  border-color: var(--terminal-hover, #5A332F) !important;
+}
+
+.brand-workspace .social-theme-surface [class*="text-[#0F766E]"] {
+  color: var(--terminal-secondary, #2B5867) !important;
+}
+
+.brand-workspace .social-theme-surface [class*="focus:border-[#0F766E]"]:focus,
+.brand-workspace .social-theme-surface [class*="focus:ring-[#0F766E]"]:focus {
+  border-color: var(--terminal-secondary, #2B5867) !important;
+  outline-color: var(--terminal-secondary, #2B5867) !important;
 }
