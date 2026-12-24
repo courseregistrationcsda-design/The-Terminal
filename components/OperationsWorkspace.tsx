@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { loadCsdaComplianceDocument } from '@/lib/csdaComplianceDocs';
 import InteractiveUserGuide from '@/components/operations/InteractiveUserGuide';
@@ -12,6 +12,11 @@ import { ConfirmMorph } from '@/components/ui/ConfirmMorph';
 import { TagInput } from '@/components/ui/TagInput';
 import { Toast } from '@/components/ui/Toast';
 import { ContactSection, type ContactFormValues } from '@/components/ui/ContactSection';
+import { KpiBoard } from '@/components/ui/KpiBoard';
+import { DateRangePicker, type DateRangePreset, type DateRangeValue } from '@/components/ui/DateRangePicker';
+import { AgentGallery } from '@/components/ui/AgentGallery';
+import { SetupGuide } from '@/components/ui/SetupGuide';
+import { Calendar, type CalendarEvent } from '@/components/ui/Calendar';
 
 import { safeDateFormat } from '@/lib/safeDateFormat';
 
@@ -37,6 +42,45 @@ async function submitSupportRequest(values: ContactFormValues) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result?.ok !== true) throw new Error(result?.error || 'The support request could not be sent. Please try again.');
+}
+
+type WorkspaceRow = Record<string, unknown>;
+type WorkspaceApp = { id: string; app_id: string; display_name: string; is_active?: boolean };
+
+function manilaDateKey(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(value);
+  const part = (type: string) => parts.find(item => item.type === type)?.value || '01';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function shiftDateKey(value: string, days: number) {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + days, 12));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+function readRowDate(row: WorkspaceRow) {
+  const payload = row.raw_payload && typeof row.raw_payload === 'object' ? row.raw_payload as WorkspaceRow : {};
+  const values = [row.scheduled_callback_at, row.callback_at, row.callback_date, row.follow_up_at, row.next_follow_up_at, payload.scheduled_callback_at, payload.callback_at, payload.callback_date, payload.follow_up_at];
+  const found = values.find(value => typeof value === 'string' && value.trim());
+  return typeof found === 'string' ? found : '';
+}
+
+function calendarEvents(rows: WorkspaceRow[], banners: WorkspaceRow[]): CalendarEvent[] {
+  const callbacks = rows.flatMap((row, index) => {
+    const start = readRowDate(row);
+    if (!start || Number.isNaN(new Date(start).getTime())) return [];
+    const payload = row.raw_payload && typeof row.raw_payload === 'object' ? row.raw_payload as WorkspaceRow : {};
+    const name = String(row.client_name || row.parent_name || payload.client_name || payload.parent_name || row.email || 'Applicant');
+    return [{ id: `callback-${String(row.id || index)}`, title: `Registrar callback · ${name}`, start: /^\d{4}-\d{2}-\d{2}$/.test(start) ? `${start}T09:00:00+08:00` : start, description: 'Applicant callback from the submission record.', attendees: [name, String(row.email || payload.email || '')].filter(Boolean), color: '#0F5C6E' }];
+  });
+  const expirations = banners.flatMap((banner, index) => {
+    if (banner.is_active === false) return [];
+    const expiry = typeof banner.expires_at === 'string' ? banner.expires_at : '';
+    if (!expiry || Number.isNaN(new Date(expiry).getTime())) return [];
+    return [{ id: `announcement-${String(banner.id || index)}`, title: `Announcement expires · ${String(banner.message || 'Scheduled banner').slice(0, 54)}`, start: expiry, description: 'Scheduled announcement expiration.', attendees: [], color: '#B55923' }];
+  });
+  return [...callbacks, ...expirations];
 }
 
 const COMPLIANCE_DOCUMENT_CATALOG = [
@@ -174,6 +218,79 @@ export default function OperationsWorkspace({
   const [copyStatus, setCopyStatus] = useState('');
   const [workspaceToast,setWorkspaceToast]=useState<{message:string;tone:'success'|'danger'}|null>(null);
   const notifyWorkspace=(message:string,tone:'success'|'danger'='success')=>setWorkspaceToast({message,tone});
+  const [suitePanel,setSuitePanel]=useState<'analytics'|'apps'|'security'|'schedule'>('security');
+  const [operationsRows,setOperationsRows]=useState<WorkspaceRow[]>([]);
+  const [operationsApps,setOperationsApps]=useState<WorkspaceApp[]>([]);
+  const [operationsBanners,setOperationsBanners]=useState<WorkspaceRow[]>([]);
+  const [analyticsWindow,setAnalyticsWindow]=useState<'7d'|'30d'|'90d'|'all'>('30d');
+  const [customRange,setCustomRange]=useState<DateRangeValue|null>(null);
+  const [activeMetric,setActiveMetric]=useState<string>();
+  const [setupCompletedIds,setSetupCompletedIds]=useState<string[]>([]);
+  const [setupGuideDismissed,setSetupGuideDismissed]=useState(false);
+  const todayKey=manilaDateKey();
+  const windowRanges:Record<'7d'|'30d'|'90d'|'all',DateRangeValue>={
+    '7d':{start:shiftDateKey(todayKey,-6),end:todayKey},
+    '30d':{start:shiftDateKey(todayKey,-29),end:todayKey},
+    '90d':{start:shiftDateKey(todayKey,-89),end:todayKey},
+    all:{start:null,end:null},
+  };
+  const selectedRange=customRange||windowRanges[analyticsWindow];
+  const datePresets:DateRangePreset[]=[
+    {id:'last-7-days',label:'7 days',value:windowRanges['7d']},
+    {id:'last-30-days',label:'30 days',value:windowRanges['30d']},
+    {id:'last-90-days',label:'90 days',value:windowRanges['90d']},
+  ];
+  const rangeRows=useMemo(()=>operationsRows.filter(row=>{
+    const raw=typeof row.created_at==='string'?row.created_at:'';
+    if(!raw)return false;
+    const parsedDate=new Date(raw);
+    if(Number.isNaN(parsedDate.getTime()))return false;
+    const date=manilaDateKey(parsedDate);
+    return (!selectedRange.start||date>=selectedRange.start)&&(!selectedRange.end||date<=selectedRange.end);
+  }),[operationsRows,selectedRange.start,selectedRange.end]);
+  const activeApps=operationsApps.filter(app=>app.is_active!==false);
+  const confirmedRows=rangeRows.filter(row=>String(row.status||'').toLowerCase()==='confirmed');
+  const pendingCallbackRows=rangeRows.filter(row=>['new','called'].includes(String(row.status||'').toLowerCase()));
+  const trend=Array.from({length:7},(_,index)=>{const day=shiftDateKey(todayKey,index-6);return rangeRows.filter(row=>typeof row.created_at==='string'&&manilaDateKey(new Date(row.created_at))===day).length});
+  const coreMetrics=[
+    {id:'submissions',label:'Total Submissions',value:rangeRows.length,subtitle:'Received in selected period',sparkline:trend},
+    {id:'conversion',label:'Confirmed Conversion',value:`${rangeRows.length?Math.round(confirmedRows.length/rangeRows.length*100):0}%`,subtitle:`${confirmedRows.length} confirmed · ${rangeRows.length} submissions`,deltaTone:'positive' as const,sparkline:trend},
+    {id:'callbacks',label:'Pending Callbacks',value:pendingCallbackRows.length,subtitle:'New or called records awaiting follow-up',deltaTone:'warning' as const},
+    {id:'apps',label:'Active Enrolled Apps',value:activeApps.length,subtitle:'Registered intake sources'},
+  ];
+  const guideGroups=[
+    {id:'webhook',title:'Webhook onboarding',description:'Connect a verified intake source to the registrar receiver.',tasks:[{id:'webhook-app-id',title:'Confirm the app ID and registered source email'},{id:'webhook-url',title:'Point the intake form to the Terminal catch endpoint',description:'Use the approved /api/catch receiver from your app setup prompt.'},{id:'webhook-test',title:'Send a test submission and confirm it appears in Recent Submissions'}]},
+    {id:'registrar',title:'Registrar readiness',description:'Prepare authorized staff and test the intake-to-follow-up workflow.',tasks:[{id:'registrar-access',title:'Invite the authorized registrar and verify access'},{id:'registrar-callback',title:'Review callback details and agree on a follow-up owner'},{id:'registrar-support',title:'Confirm the support escalation channel'}]},
+  ];
+  const scheduleItems=useMemo(()=>calendarEvents(operationsRows,operationsBanners),[operationsRows,operationsBanners]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const loadWorkspaceData=async()=>{
+      const [submissionResponse,appResponse,bannerResponse]=await Promise.allSettled([
+        fetch('/api/data?table=submissions',{cache:'no-store',signal:controller.signal}),
+        fetch('/api/registered-apps',{cache:'no-store',signal:controller.signal}),
+        fetch('/api/data?table=banners',{cache:'no-store',signal:controller.signal}),
+      ]);
+      if(submissionResponse.status==='fulfilled'&&submissionResponse.value.ok){const data=await submissionResponse.value.json().catch(()=>[]);if(Array.isArray(data))setOperationsRows(data as WorkspaceRow[])}
+      if(appResponse.status==='fulfilled'&&appResponse.value.ok){const data=await appResponse.value.json().catch(()=>({}));if(Array.isArray(data.apps))setOperationsApps(data.apps as WorkspaceApp[])}
+      if(bannerResponse.status==='fulfilled'&&bannerResponse.value.ok){const data=await bannerResponse.value.json().catch(()=>[]);if(Array.isArray(data))setOperationsBanners(data as WorkspaceRow[])}
+    };
+    void loadWorkspaceData();
+    return()=>controller.abort();
+  },[]);
+  useEffect(()=>{
+    try{
+      const saved=window.localStorage.getItem('terminal_setup_guide_done_v1');
+      if(saved){const parsed=JSON.parse(saved) as {completedIds?:unknown;dismissed?:unknown}|unknown[];if(Array.isArray(parsed))setSetupCompletedIds(parsed.filter((id):id is string=>typeof id==='string'));else if(parsed&&typeof parsed==='object'){const record=parsed as {completedIds?:unknown;dismissed?:unknown};if(Array.isArray(record.completedIds))setSetupCompletedIds(record.completedIds.filter((id):id is string=>typeof id==='string'));setSetupGuideDismissed(record.dismissed===true)}}
+    }catch{}
+  },[]);
+  function saveGuideState(ids:string[],dismissed=false){setSetupCompletedIds(ids);setSetupGuideDismissed(dismissed);try{window.localStorage.setItem('terminal_setup_guide_done_v1',JSON.stringify({completedIds:ids,dismissed}))}catch{}}
+  function downloadAnalyticsCsv(){
+    const headers=['id','created_at','app_id','status'];
+    const escape=(value:unknown)=>{const text=String(value??'');const safe=/^\\s*[=+@-]/.test(text)?`'${text}`:text;return `"${safe.replaceAll('"','""')}"`};
+    const csv=[headers.join(','),...rangeRows.map(row=>headers.map(key=>escape(row[key])).join(','))].join('\n');
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='terminal-analytics.csv';link.click();URL.revokeObjectURL(url);
+  }
   const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
   const [checklistHydrated, setChecklistHydrated] = useState(false);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -321,7 +438,12 @@ export default function OperationsWorkspace({
     </section>
   </div> : null;
 
-  return <><div className="mb-4 min-w-0"><InteractiveUserGuide/></div><div ref={workspaceRef} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  return <><div className="mb-4 min-w-0"><InteractiveUserGuide/></div>
+    <nav role="tablist" aria-label="Operations workspace panels" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">{([{id:'analytics',label:'Analytics'},{id:'apps',label:'Enrolled Apps'},{id:'security',label:'Disclosures & Security'},{id:'schedule',label:'Schedule'}] as const).map(item=><button key={item.id} id={`workspace-tab-${item.id}`} type="button" role="tab" aria-selected={suitePanel===item.id} aria-controls="workspace-panel" tabIndex={suitePanel===item.id?0:-1} onClick={()=>setSuitePanel(item.id)} className={`min-h-11 rounded-[10px] border px-3 py-2 text-xs font-semibold ${suitePanel===item.id?'border-[#0F5C6E] bg-[#0F5C6E] text-white':'border-slate-300 bg-white text-slate-700 hover:border-[#0F5C6E]'}`}>{item.label}</button>)}</nav>
+    {suitePanel==='analytics'&&<section id="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-analytics" className="space-y-4"><header className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900">Registrar analytics</h2><p className="mt-1 text-sm text-slate-600">KPIs and export use the same filtered submission window.</p></div><button type="button" onClick={downloadAnalyticsCsv} className="min-h-11 rounded-[10px] border border-[#0F5C6E] bg-[#0F5C6E] px-4 py-2 text-sm font-semibold text-white">Export filtered CSV</button></header><div className="flex flex-wrap items-center justify-between gap-3"><div role="group" aria-label="Analytics date range" className="flex flex-wrap gap-2">{(['7d','30d','90d','all'] as const).map(item=><button key={item} type="button" aria-pressed={!customRange&&analyticsWindow===item} onClick={()=>{setCustomRange(null);setAnalyticsWindow(item)}} className={`min-h-11 rounded-[10px] border px-3 py-2 text-xs font-semibold ${!customRange&&analyticsWindow===item?'border-[#0F5C6E] bg-[#0F5C6E] text-white':'border-slate-300 bg-white text-slate-700'}`}>{item==='all'?'All':item.toUpperCase()}</button>)}</div><DateRangePicker value={selectedRange} presets={datePresets} align="right" onChange={next=>{if(!next.start||!next.end){setCustomRange(null);setAnalyticsWindow('all')}else setCustomRange(next)}}/></div><KpiBoard items={coreMetrics} activeId={activeMetric} onSelect={setActiveMetric}/><section className="rounded-2xl border border-slate-200 bg-white p-4"><h3 className="text-sm font-semibold text-slate-900">Submission status in selected range</h3><div className="mt-3 grid gap-3 sm:grid-cols-2">{['New','Called','Confirmed','Archived'].map(status=>{const count=rangeRows.filter(row=>String(row.status||'New').toLowerCase()===status.toLowerCase()).length;const width=rangeRows.length?count/rangeRows.length*100:0;return <div key={status} className="min-w-0"><div className="mb-1 flex justify-between gap-2 text-xs"><span className="text-slate-600">{status}</span><strong className="tabular-nums text-slate-900">{count}</strong></div><div role="img" aria-label={`${status}: ${count} submissions`} className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#0F5C6E]" style={{width:`${width}%`}}/></div></div>})}</div></section><p className="text-xs text-slate-500" aria-live="polite">{rangeRows.length} submissions in the selected range · {confirmedRows.length} confirmed · {activeApps.length} active apps.</p></section>}
+    {suitePanel==='apps'&&<section id="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-apps" className="space-y-4"><header><h2 className="text-lg font-semibold text-slate-900">Enrolled apps &amp; intake agents</h2><p className="mt-1 text-sm text-slate-600">Current intake pathways and the checklist for webhook and registrar readiness.</p></header><AgentGallery items={[{id:'csda-term-2027',name:'CSDA Term 2027',category:'Student Intake',description:'Primary student enrollment and registrar intake pipeline.',status:'live',metricLabel:'Submissions in range',metricValue:rangeRows.filter(row=>String(row.app_id)==='csda-term2027').length},{id:'homeschool-ads',name:'Homeschool Ads',category:'Campaign Intake',description:'Lead intake for homeschool campaign landing pages.',status:'live',metricLabel:'Submissions in range',metricValue:rangeRows.filter(row=>String(row.app_id)==='homeschoolads').length},{id:'saturday-creators',name:'Saturday Creators',category:'Program Intake',description:'Weekend program registration and inquiry channel.',status:'online',metricLabel:'Submissions in range',metricValue:rangeRows.filter(row=>String(row.app_id)==='saturdaycreators').length},{id:'auto-emailer',name:'Auto-Emailer',category:'Registrar Workflow',description:'Email delivery and follow-up support for registrar operations.',status:'live',metricLabel:'Active apps',metricValue:activeApps.length}]}/>{!setupGuideDismissed?<SetupGuide title="Webhook & registrar onboarding" description="Complete the setup steps for a dependable intake and follow-up workflow." groups={guideGroups} completedIds={setupCompletedIds} onToggleTask={(id,done)=>saveGuideState(done?[...new Set([...setupCompletedIds,id])]:setupCompletedIds.filter(item=>item!==id))} onDismiss={()=>saveGuideState(setupCompletedIds,true)}/>:<button type="button" className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700" onClick={()=>saveGuideState(setupCompletedIds,false)}>Show setup guide</button>}</section>}
+    {suitePanel==='schedule'&&<section id="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-schedule" className="space-y-3"><header><h2 className="text-lg font-semibold text-slate-900">Registrar schedule</h2><p className="mt-1 text-sm text-slate-600">Callbacks are shown when a submission contains a callback date; active announcement expirations are included.</p></header><details className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-800"><span>Open callbacks &amp; announcement expirations</span><span className="rounded-md bg-slate-100 px-2 py-1 text-xs tabular-nums">{scheduleItems.length} events</span></summary><div className="border-t border-slate-200"><Calendar events={scheduleItems} view="week" days={7} startHour={8} endHour={18} onEventClick={event=>notifyWorkspace(`${event.title} · ${event.start}`)}/></div></details></section>}
+    {suitePanel==='security'&&<div id="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-security" ref={workspaceRef} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
       <header className="border-b border-slate-100 pb-3">
         <h2 className="text-sm font-semibold text-slate-900">Philippine DPA (RA 10173) Disclosures</h2>
@@ -358,7 +480,7 @@ export default function OperationsWorkspace({
       <p className="mt-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500">CPT Operational Modules: Reserved for upcoming CPT tools</p>
     </section>
 
-    <div className="min-w-0 lg:col-span-2"><ContactSection title="Registrar Desk & Technical Support" description="Send a technical issue to the Terminal feed. Include the affected app and what you were doing when the issue occurred." topics={["App Onboarding", "Email Delivery", "Registrar Access", "Bug Report"]} onSubmit={submitSupportRequest}/></div>
+    <div className="min-w-0 lg:col-span-2"><ContactSection title="Registrar Desk & Technical Support" description="Send a technical issue to the Terminal feed. Include the affected app and what you were doing when the issue occurred." topics={["App Onboarding", "Email Delivery", "Registrar Access", "Bug Report"]} onSubmit={async values=>{try{await submitSupportRequest(values);notifyWorkspace('Support request sent.')}catch(error){notifyWorkspace(error instanceof Error?error.message:'Support request failed.','danger');throw error}}}/></div>
 
     {documentModal && createPortal(documentModal, document.body)}
     <div className="fixed bottom-5 right-5 z-[200] print:hidden"><Toast open={Boolean(workspaceToast)} title={workspaceToast?.message||''} tone={workspaceToast?.tone||'success'} onOpenChange={open=>{if(!open)setWorkspaceToast(null)}}/></div>
@@ -385,5 +507,6 @@ export default function OperationsWorkspace({
         body.compliance-print-mode .compliance-modal-backdrop button[role="checkbox"] { display: flex !important; width: 100% !important; margin-bottom: 4pt !important; border-color: #94a3b8 !important; color: #1e293b !important; }
       }
     `}</style>
-  </div></>;
+  </div>}
+  </>;
 }
