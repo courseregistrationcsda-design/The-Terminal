@@ -133,7 +133,7 @@ export async function PATCH(req:NextRequest){
   if (table === 'submissions') {
     if (!id) return NextResponse.json({ error: 'Submission id is required.' }, { status: 400 });
     if ('audit_log' in values || 'last_updated_by' in values || 'id' in values) return NextResponse.json({ error: 'Audit fields cannot be supplied by the client.' }, { status: 400 });
-    if ('status' in values && (typeof values.status !== 'string' || !['New', 'Called', 'Confirmed', 'Archived'].includes(values.status))) {
+    if ('status' in values && (typeof values.status !== 'string' || !['New', 'Called', 'Confirmed', 'Replied', 'Archived'].includes(values.status))) {
       return NextResponse.json({ error: 'Invalid submission status.' }, { status: 400 });
     }
     if ('registrar_notes' in values && values.registrar_notes !== null && typeof values.registrar_notes !== 'string') {
