@@ -276,7 +276,7 @@
   display: grid;
   place-items: center;
   margin: 0 auto 22px;
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
 }
 
@@ -806,7 +806,7 @@
     max-height: none !important;
     overflow: visible !important;
     border: 0 !important;
-    border-radius: 0 !important;
+    border-radius: 16px !important;
     box-shadow: none !important;
     animation: none !important;
     transform: none !important;
@@ -822,7 +822,7 @@
     margin: 0 auto !important;
     overflow: visible !important;
     border: 0 !important;
-    border-radius: 0 !important;
+    border-radius: 16px !important;
     box-shadow: none !important;
     break-inside: auto;
   }
@@ -850,16 +850,6 @@
   background-color: var(--terminal-structure, #12303C) !important;
   border-color: var(--terminal-structure, #12303C) !important;
   color: #FFFFFF !important;
-}
-
-.brand-workspace [aria-label="Operations sections"] [role="tab"][aria-selected="true"] {
-  background-color: var(--terminal-structure, #12303C) !important;
-  border-color: var(--terminal-structure, #12303C) !important;
-  color: #FFFFFF !important;
-}
-
-.brand-workspace [role="tab"][aria-selected="false"] {
-  color: var(--terminal-muted, #322124) !important;
 }
 
 .brand-workspace .ui-badge.terminal-status-dark,
