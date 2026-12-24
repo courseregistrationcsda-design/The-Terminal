@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import Image from 'next/image';
 
 export default function LoginPage() {
   const [codeOpen, setCodeOpen] = useState(false);
@@ -59,7 +60,7 @@ export default function LoginPage() {
 
   return <main className="flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-8 sm:px-6">
     <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-10" aria-labelledby="login-title">
-      <button type="button" role="button" aria-label="Enter access code" aria-expanded={codeOpen} onClick={toggleCodeForm} disabled={isSubmitting} className="mx-auto flex min-h-[48px] min-w-[48px] cursor-pointer items-center justify-center rounded-2xl bg-slate-900 text-base font-semibold text-white transition hover:bg-slate-700 focus:outline-none focus:ring-4 focus:ring-slate-300 disabled:cursor-not-allowed">T.</button>
+      <button type="button" role="button" aria-label="Enter access code" aria-expanded={codeOpen} onClick={toggleCodeForm} disabled={isSubmitting} className="mx-auto flex min-h-[48px] min-w-[48px] cursor-pointer items-center justify-center rounded-2xl border border-slate-200 bg-white transition hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-300 disabled:cursor-not-allowed"><Image src="/terminal-emblem.svg" alt="" aria-hidden="true" width={40} height={40} /></button>
       <p className="mt-5 text-[11px] font-semibold uppercase tracking-[.16em] text-slate-500">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
       <h1 id="login-title" className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">The Terminal</h1>
       <p className="mt-2 text-sm leading-6 text-slate-600">Secure registrar workspace access</p>

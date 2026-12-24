@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.36',
-  summary: 'Adopted the Swiss modernist Terminal emblem and the #18222D / #C86D3B brand palette.'
+  version: '2.8.37',
+  summary: 'Replaced legacy Terminal marks with the curved Swiss modernist emblem across the workspace and app icons.'
 };
