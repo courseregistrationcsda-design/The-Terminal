@@ -12,17 +12,18 @@ export const metadata = {
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
-      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/terminal-emblem.svg', type: 'image/svg+xml' },
+      { url: '/terminal-emblem.webp', sizes: '512x512', type: 'image/webp' },
     ],
-    apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: [{ url: '/terminal-emblem.svg', type: 'image/svg+xml' }],
+    apple: [{ url: '/terminal-emblem.webp', sizes: '512x512', type: 'image/webp' }],
   },
 };
 
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#18181B',
+  themeColor: '#18222D',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
