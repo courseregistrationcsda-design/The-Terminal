@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.35',
-  summary: 'Mounted the Operations Analytics workspace with conversion rates and per-app attribution.'
+  version: '2.8.36',
+  summary: 'Adopted the Swiss modernist Terminal emblem and the #18222D / #C86D3B brand palette.'
 };
