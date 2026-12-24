@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isAuthorizedRegistrarRequest } from '@/lib/authGuard';
+import { parseSubmissionDetails } from '@/lib/parseSubmission';
 import { ImapFlow } from 'imapflow';
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -21,6 +22,29 @@ function createServerSupabase() {
 }
 
 const OWN_ADDRESSES = new Set(['courseregistration.csda@gmail.com', 'horizonenrollments.csda@gmail.com']);
+const isValidEmail = (value: unknown): value is string => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+const isAutomatedSender = (address: string) => { const [localPart, domain=''] = address.toLowerCase().split('@'); return address.toLowerCase()==='notifications@github.com' || /^no.?reply(?:[+._-].*)?$/.test(localPart) || domain==='vercel.com' || domain.endsWith('.vercel.com'); };
+function submissionPayload(submission: Record<string, any>) {
+  const raw = submission.raw_payload;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') { try { const value = JSON.parse(raw); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } }
+  return {};
+}
+
+function contactEmails(submission: Record<string, any>): string[] {
+  const payload = submissionPayload(submission);
+  const parsedEmail = parseSubmissionDetails(submission).parentEmail;
+  const values = [submission.client_email, submission.email, submission.contact_email, payload.client_email, payload.clientEmail, payload.email, payload.parent_email, payload.parentEmail, payload.student_email, payload.studentEmail, parsedEmail];
+  return [...new Set(values.filter(isValidEmail).map(value => value.trim().toLowerCase()))];
+}
+
+function submissionReferenceValues(submission: Record<string, any>): string[] {
+  const payload = submissionPayload(submission);
+  return [submission.reference_id, payload.reference_id, payload.referenceId, payload.reference, payload.ref]
+    .filter(value => typeof value === 'string' || typeof value === 'number')
+    .map(value => String(value).trim().toUpperCase()).filter(Boolean);
+}
+
 
 function asRawString(source: Buffer | Uint8Array | string): string {
   return typeof source === 'string' ? source : Buffer.from(source).toString('utf8');
@@ -98,39 +122,22 @@ function referenceTokens(subject: string): string[] {
   return [...new Set(values)];
 }
 
-function collectExternalSenders(envelope: any, rawSource: string): string[] {
-  const candidates: string[] = [];
-  for (const address of [...(envelope?.from || []), ...(envelope?.replyTo || [])]) {
-    if (typeof address?.address === 'string') candidates.push(address.address);
-  }
-  candidates.push(...((rawSource.slice(0, 4000).match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [])));
-  return [...new Set(candidates.map((address) => address.trim().toLowerCase()).filter((address) => {
-    const localPart = address.split('@')[0];
-    const domain = address.split('@')[1] || '';
-    return Boolean(address)
-      && !OWN_ADDRESSES.has(address)
-      && !/^(?:mailer-daemon|no.?reply)@/i.test(address)
-      && domain !== 'google.com';
-  }))];
+function collectExternalSenders(envelope: any): string[] {
+  const from = (envelope?.from || []).map((item: any) => item?.address).filter(isValidEmail).map((address: string) => address.trim().toLowerCase());
+  if (from.length && from.every((address: string) => isAutomatedSender(address))) return [];
+  const replyTo = (envelope?.replyTo || []).map((item: any) => item?.address).filter(isValidEmail).map((address: string) => address.trim().toLowerCase());
+  return [...new Set([...from, ...replyTo])].filter(address => !OWN_ADDRESSES.has(address) && !isAutomatedSender(address));
 }
 
-function findSubmission(submissions: Record<string, any>[], subject: string, senderEmails: string[]): { submission: Record<string, any>; senderEmail: string } | undefined {
+function findSubmission(submissions: Record<string, any>[], subject: string, senderEmails: string[], preferredSubmissionId = ''): { submission: Record<string, any>; senderEmail: string } | undefined {
+  const emailMatches = submissions.flatMap(submission => {
+    if (String(submission.status || '').toLowerCase() === 'archived') return [];
+    const matchedEmail = senderEmails.find(email => contactEmails(submission).includes(email));
+    return matchedEmail ? [{ submission, senderEmail: matchedEmail }] : [];
+  });
   const tokens = referenceTokens(subject);
-  if (tokens.length) {
-    const referenceMatch = submissions.find((submission) => {
-      const referenceData = `${String(submission.reference_id || '')} ${JSON.stringify(submission.raw_payload || {})}`.toUpperCase();
-      return tokens.some((token) => referenceData.includes(token));
-    });
-    if (referenceMatch) return { submission: referenceMatch, senderEmail: senderEmails[0] || '' };
-  }
-  for (const submission of submissions) {
-    if (String(submission.status || '').toLowerCase() === 'archived') continue;
-    const clientEmail = typeof submission.client_email === 'string' ? submission.client_email.toLowerCase() : '';
-    const rawPayload = JSON.stringify(submission.raw_payload || {}).toLowerCase();
-    const senderEmail = senderEmails.find((email) => email === clientEmail || rawPayload.includes(email));
-    if (senderEmail) return { submission, senderEmail };
-  }
-  return undefined;
+  const referenceMatch = emailMatches.find(({ submission }) => submissionReferenceValues(submission).some(reference => tokens.includes(reference)));
+  return referenceMatch || emailMatches.find(({ submission }) => String(submission.id) === preferredSubmissionId) || emailMatches[0];
 }
 
 async function readThread(request: Request) {
@@ -138,18 +145,15 @@ async function readThread(request: Request) {
     const supabase = createServerSupabase();
     const params = new URL(request.url).searchParams;
     const submissionId = params.get('submissionId');
-    const clientEmail = params.get('clientEmail')?.trim();
-    if (!submissionId) return NextResponse.json({ ok: true, emails: [] });
+    const requestedEmail = params.get('clientEmail')?.trim().toLowerCase() || '';
+    if (!submissionId || !isValidEmail(requestedEmail)) return NextResponse.json({ ok: true, emails: [] });
     let query = supabase.from('submission_emails')
       .select('id,submission_id,direction,sender_email,recipient_email,subject,body,message_id,sent_at,is_read');
-    if (clientEmail) {
-      query = query.or(`submission_id.eq.${submissionId},sender_email.ilike.${clientEmail},recipient_email.ilike.${clientEmail}`);
-    } else {
-      query = query.eq('submission_id', submissionId);
-    }
+    query = query.eq('submission_id', submissionId);
     const { data, error } = await query.order('sent_at', { ascending: true });
     if (error) throw new Error(error.message);
-    return NextResponse.json({ ok: true, emails: data || [] });
+    const emails = (data || []).filter(email => String(email.sender_email || '').trim().toLowerCase() === requestedEmail || String(email.recipient_email || '').trim().toLowerCase() === requestedEmail);
+    return NextResponse.json({ ok: true, emails });
   } catch (err: any) {
     const detail = getErrorDetail(err);
     return NextResponse.json({ ok: false, error: detail }, { status: 200 });
@@ -234,13 +238,13 @@ async function syncEmails(request: Request) {
     const supabase = createServerSupabase();
 
     const { data: submissions, error: submissionsError } = await supabase.from('submissions')
-      .select('id, app_source, reference_id, client_email, raw_payload, created_at').order('created_at', { ascending: false }).limit(500);
+      .select('id, app_source, reference_id, client_email, email, status, raw_payload, created_at').order('created_at', { ascending: false }).limit(500);
     if (submissionsError) throw new Error(submissionsError.message);
     const candidateSubmissions = submissions || [];
 
     for (const msg of messages) {
       const rawSource = asRawString(msg.source);
-      const externalSenders = collectExternalSenders(msg.envelope, rawSource);
+      const externalSenders = collectExternalSenders(msg.envelope);
       for (const sender of externalSenders) {
         if (sampleSenders.size < 5) sampleSenders.add(sender);
       }
@@ -249,9 +253,15 @@ async function syncEmails(request: Request) {
       const requestedSubmission = requestedSubmissionId
         ? candidateSubmissions.find((submission) => String(submission.id) === requestedSubmissionId)
         : undefined;
-      let matched = requestedSubmission && requestedClientEmail && externalSenders.includes(requestedClientEmail)
-        ? { submission: requestedSubmission, senderEmail: requestedClientEmail }
-        : findSubmission(candidateSubmissions, subject, externalSenders);
+      const requestedContactEmails = requestedSubmission ? contactEmails(requestedSubmission) : [];
+      let matched: { submission: Record<string, any>; senderEmail: string } | undefined;
+      if (requestedSubmissionId) {
+        if (requestedSubmission && isValidEmail(requestedClientEmail) && requestedContactEmails.includes(requestedClientEmail) && externalSenders.includes(requestedClientEmail) && String(requestedSubmission.status||'').toLowerCase()!=='archived') {
+          matched = { submission: requestedSubmission, senderEmail: requestedClientEmail };
+        }
+      } else {
+        matched = findSubmission(candidateSubmissions, subject, externalSenders, requestedSubmissionId);
+      }
       if (!matched) continue;
       matchedCount += 1;
       const submission = matched.submission;

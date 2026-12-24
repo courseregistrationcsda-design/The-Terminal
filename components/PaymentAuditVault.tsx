@@ -255,7 +255,7 @@ export default function PaymentAuditVault({ submissionId, referenceId, studentNa
     setError('');
     const idempotencyKey = copyIdempotencyKeys.current[version.version_number] || (copyIdempotencyKeys.current[version.version_number] = crypto.randomUUID());
     try {
-      const threadResponse = await fetch(`/api/sync-emails?submissionId=${encodeURIComponent(submissionId)}`);
+      const threadResponse = await fetch(`/api/sync-emails?submissionId=${encodeURIComponent(submissionId)}&clientEmail=${encodeURIComponent(parentEmail)}`);
       const threadResult = await threadResponse.json().catch(() => ({}));
       const thread = Array.isArray(threadResult.emails) ? threadResult.emails.filter((email: any) => String(email.submission_id) === String(submissionId)) : [];
       const ordered = [...thread].sort((a: any, b: any) => new Date(a.sent_at || 0).getTime() - new Date(b.sent_at || 0).getTime());
