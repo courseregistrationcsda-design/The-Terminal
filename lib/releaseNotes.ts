@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.37',
-  summary: 'Added self-contained Light-Mode ContactSection block to Operations Disclosures & Support.'
+  version: '2.8.38',
+  summary: 'Added spring-overshoot underline tab bar and restored the Operations Analytics view.'
 };
