@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.41',
-  summary: 'Upgraded Badge, Avatar/AvatarGroup, and Textarea primitives with Light-Mode polish.'
+  version: '2.8.42',
+  summary: 'Added Light-Mode OtpInput, GradientFloor horizon backdrop, and ChatComposer with CSDA Taglish/English templates.'
 };
