@@ -41,7 +41,7 @@ type RegisteredApp={id:string;created_at?:string;app_id:string;display_name:stri
 const FALLBACK_REGISTERED_APPS:RegisteredApp[]=[{id:'fallback-csda-term2027',app_id:'csda-term2027',display_name:'CSDA Term 2027',is_active:true},{id:'fallback-saturdaycreators',app_id:'saturdaycreators',display_name:'Saturday Creators',is_active:true},{id:'fallback-homeschoolads',app_id:'homeschoolads',display_name:'Homeschool Ads',is_active:true}];
 const APP_ICONS:Record<string,string>={'csda-term2027':'◈','homeschoolads':'◎','saturdaycreators':'✳'};
 const utilityNav=[{id:'all',name:'All Submissions',icon:'▤'}];
-const labels:Record<string,string>={new:'New',called:'Called',confirmed:'Confirmed',archived:'Archived'};
+const labels:Record<string,string>={new:'New',called:'Called',confirmed:'Confirmed',replied:'Replied',archived:'Archived'};
 function renderEmailPreviewBody(text:string){
  const email='courseregistration.csda@gmail.com';
  return text.replace(/\r\n?/g,'\n').split(/(\n)/).map((line,index)=>{
@@ -113,7 +113,7 @@ function AnalyticsWorkspace({rows,onExport}:{rows:Row[];onExport:(rows:Row[],pre
  const totalValue=filtered.reduce((sum,row)=>sum+Number(parseSubmissionDetails(row).totalPayable||0),0);
  const priorValue=priorRows.reduce((sum,row)=>sum+Number(parseSubmissionDetails(row).totalPayable||0),0);
  const trend=(current:number,prior:number)=>prior===0?(current?'+100%':'—'):`${current>=prior?'+':''}${Math.round((current-prior)/prior*100)}%`;
- const statuses=['New','Called','Confirmed','Archived'];
+ const statuses=['New','Called','Confirmed','Replied','Archived'];
  const statusCounts=statuses.map(status=>({status,count:filtered.filter(row=>String(row.status||'New').toLowerCase()===status.toLowerCase()).length}));
  const percent=(numerator:number,denominator:number)=>denominator===0?0:Math.round(numerator/denominator*1000)/10;
  const percentLabel=(numerator:number,denominator:number)=>denominator===0?'0%':`${percent(numerator,denominator).toFixed(1)}%`;
@@ -348,7 +348,7 @@ function OperationsNavigation({tab,activeSection,archiveCount,onSelect}:{tab:str
 function UnreadCountBadge({count}:{count:number}){return <span className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"#B55923"}}><span>{count}</span><span aria-hidden="true" className="relative inline-flex h-2 w-2 print:hidden"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-70 motion-reduce:animate-none"/><span className="relative inline-flex h-2 w-2 rounded-full bg-white"/></span></span>}
 function Badge({children}:{children:React.ReactNode}){return <span className="brand-count-badge rounded-md px-2 py-0.5 text-[10px] font-semibold">{children}</span>}
 function AppBrandBadge({appId,appName}:{appId?:string;appName?:string;accentColor?:string}){return <span className="app-brand-badge" style={{'--brand-primary':'var(--terminal-primary)','--brand-tint':'var(--terminal-surface)'} as React.CSSProperties}>{appName||appId||'Submission'}</span>}
-function Status({status}: {status:any}){const s=String(status||'New');const key=s.toLowerCase();const tone=key==='confirmed'||key==='active'?'success':key==='called'?'warning':key==='archived'||key==='expired'?'neutral':'info';const paletteClass=key==='called'?'terminal-status-called':key==='confirmed'||key==='active'?'terminal-status-dark':key==='archived'||key==='expired'?'terminal-status-warm':'';return <UiBadge tone={tone} className={paletteClass} dot={key==='called'||key==='confirmed'} live={key==='new'}>{labels[key]||s}</UiBadge>}
+function Status({status}: {status:any}){const s=String(status||'New');const key=s.toLowerCase();const tone=key==='confirmed'||key==='active'||key==='replied'?'success':key==='called'?'warning':key==='archived'||key==='expired'?'neutral':'info';const paletteClass=key==='called'?'terminal-status-called':key==='confirmed'||key==='active'||key==='replied'?'terminal-status-dark':key==='archived'||key==='expired'?'terminal-status-warm':'';return <UiBadge tone={tone} className={paletteClass} dot={key==='called'||key==='confirmed'} live={key==='new'}>{labels[key]||s}</UiBadge>}
 function csvCell(v:any){return `"${String(v??'').replaceAll('"','""')}"`}function safeParse(v:string){try{return JSON.parse(v)}catch{return v}}
 export default function Home(){
  return <InstallGate><HomeWorkspace /></InstallGate>;
