@@ -37,13 +37,13 @@ const timelineStyles = `
 .ui-timeline-marker-success{border-color:#12b76a;background:#ecfdf3}
 .ui-timeline-marker-danger{border-color:#f04438;background:#fef3f2}
 .ui-timeline-trigger{display:flex;width:100%;min-height:44px;align-items:center;justify-content:space-between;gap:12px;padding:0;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
-.ui-timeline-trigger:focus-visible{outline:2px solid #2563eb;outline-offset:4px;border-radius:4px}
+.ui-timeline-trigger:focus-visible{outline:2px solid #2563eb;outline-offset:4px;border-radius:10px}
 .ui-timeline-copy{min-width:0;flex:1}
 .ui-timeline-title{display:block;color:#1d2939;font-size:13px;font-weight:600;line-height:1.4}
 .ui-timeline-meta{display:block;margin-top:2px;color:#667085;font-size:11px;line-height:1.4}
 .ui-timeline-actor{color:#475467;font-weight:600}
 .ui-timeline-time{flex:0 0 auto;color:#667085;font-size:11px;font-variant-numeric:tabular-nums;line-height:1.4;white-space:nowrap}
-.ui-timeline-detail{margin:8px 0 2px;padding:10px 12px;border:1px solid #eaecf0;border-radius:8px;background:#f9fafb;color:#475467;font-size:12px;line-height:1.55}
+.ui-timeline-detail{margin:8px 0 2px;padding:10px 12px;border:1px solid #eaecf0;border-radius:16px;background:#f9fafb;color:#475467;font-size:12px;line-height:1.55}
 .ui-timeline-detail>:first-child{margin-top:0}
 .ui-timeline-detail>:last-child{margin-bottom:0}
 .ui-timeline-empty{padding:12px 0;color:#667085;font-size:12px}

@@ -66,7 +66,7 @@ export default function LoginPage() {
     }
   }
 
-  const buttonClass = 'inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#B55923] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5A332F] focus:outline-none focus:ring-4 focus:ring-[#2B5867]/20 disabled:cursor-not-allowed disabled:opacity-50';
+  const buttonClass = 'inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[#B55923] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5A332F] focus:outline-none focus:ring-4 focus:ring-[#2B5867]/20 disabled:cursor-not-allowed disabled:opacity-50';
 
   return <main className="flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-8 sm:px-6">
     <section className="w-full max-w-md rounded-2xl border border-[#322124]/[0.14] bg-white p-8 text-center shadow-sm sm:p-10" aria-labelledby="login-title">

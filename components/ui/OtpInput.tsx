@@ -42,7 +42,7 @@ const otpStyles = `
 .otp-root[data-status="error"] .otp-cells{animation:otp-shake 320ms ease-in-out}
 .otp-root[data-status="error"] .otp-cell{border-color:#B42318;background:#FFF7F6}
 .otp-root[data-status="success"] .otp-cells{opacity:0;transform:scale(.96)}
-.otp-success-pill{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:999px;background:#15803D;color:#FFFFFF;font-size:14px;font-weight:700;opacity:0;transform:scale(.94);transition:opacity 200ms ease,transform 200ms ease}
+.otp-success-pill{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:10px;background:#15803D;color:#FFFFFF;font-size:14px;font-weight:700;opacity:0;transform:scale(.94);transition:opacity 200ms ease,transform 200ms ease}
 .otp-root[data-status="success"] .otp-success-pill{opacity:1;transform:scale(1)}
 .otp-status{min-height:18px;margin:7px 0 0;color:#475569;font-size:12px;line-height:1.5}
 .otp-status[data-kind="error"]{color:#B42318}
@@ -52,7 +52,7 @@ const otpStyles = `
 .otp-root[aria-disabled="true"] .otp-cell{background:#F1F5F9;color:#64748B}
 @keyframes otp-shake{0%,100%{transform:translateX(0)}22%{transform:translateX(-5px)}48%{transform:translateX(4px)}72%{transform:translateX(-2px)}}
 @keyframes otp-glide{from{box-shadow:0 0 0 0 rgb(15 92 110 / 0%)}to{box-shadow:0 0 0 3px rgb(15 92 110 / 22%)}}
-@container (max-width:350px){.otp-cells{gap:4px}.otp-cell{height:44px;border-radius:9px;font-size:20px}.otp-separator{flex-basis:6px}.otp-shell,.otp-cells{min-height:44px}.otp-success-pill{min-height:44px}}
+@container (max-width:350px){.otp-cells{gap:4px}.otp-cell{height:44px;border-radius:10px;font-size:20px}.otp-separator{flex-basis:6px}.otp-shell,.otp-cells{min-height:44px}.otp-success-pill{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.otp-root *, .otp-root *::before,.otp-root *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 `;
 

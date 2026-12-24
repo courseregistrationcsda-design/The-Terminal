@@ -12,7 +12,7 @@ const textareaStyles = `
 .ui-textarea-field{display:grid;gap:6px;min-width:0;color:#344054}
 .ui-textarea-label{color:#344054;font-size:12px;font-weight:650;line-height:1.4}
 .ui-textarea-description{margin:0;color:#667085;font-size:12px;line-height:1.5}
-.ui-textarea-control{display:block;width:100%;min-height:96px;padding:10px 12px;border:1px solid #d0d5dd;border-radius:9px;outline:0;background:#fff;color:#101828;font-family:inherit;font-size:13px;line-height:1.5;resize:vertical;transition:border-color .15s ease,box-shadow .15s ease}
+.ui-textarea-control{display:block;width:100%;min-height:96px;padding:10px 12px;border:1px solid #d0d5dd;border-radius:10px;outline:0;background:#fff;color:#101828;font-family:inherit;font-size:13px;line-height:1.5;resize:vertical;transition:border-color .15s ease,box-shadow .15s ease}
 .ui-textarea-control::placeholder{color:#98a2b3}
 .ui-textarea-control:focus{border-color:#84adff;box-shadow:0 0 0 3px rgba(46,114,237,.12)}
 .ui-textarea-control:disabled{background:#f2f4f7;color:#98a2b3;cursor:not-allowed}

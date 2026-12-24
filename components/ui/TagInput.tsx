@@ -17,10 +17,10 @@ type TagInputProps = {
 const tagInputStyles = `
 .tag-input-root{display:grid;gap:6px;min-width:0;color:#344054}
 .tag-input-label{color:#344054;font-size:12px;font-weight:600;line-height:1.4}
-.tag-input-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;padding:6px 8px;border:1px solid #d0d5dd;border-radius:9px;background:#fff;transition:border-color .15s ease,box-shadow .15s ease}
+.tag-input-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;padding:6px 8px;border:1px solid #d0d5dd;border-radius:10px;background:#fff;transition:border-color .15s ease,box-shadow .15s ease}
 .tag-input-box:focus-within{border-color:#84adff;box-shadow:0 0 0 3px rgba(46,114,237,.12)}
-.tag-input-chip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 6px 4px 9px;border:1px solid #e4e7ec;border-radius:999px;background:#f2f4f7;color:#344054;font-family:inherit;font-size:12px;font-weight:500;line-height:1.25}
-.tag-input-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:50%;background:transparent;color:#667085;font:600 15px/1 Arial,sans-serif;cursor:pointer}
+.tag-input-chip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 6px 4px 9px;border:1px solid #e4e7ec;border-radius:6px;background:#f2f4f7;color:#344054;font-family:inherit;font-size:12px;font-weight:500;line-height:1.25}
+.tag-input-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:10px;background:transparent;color:#667085;font:600 15px/1 Arial,sans-serif;cursor:pointer}
 .tag-input-chip-remove:hover:not(:disabled){background:#e4e7ec;color:#1d2939}
 .tag-input-chip-remove:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
 .tag-input-entry{flex:1 1 100px;min-width:80px;height:30px;padding:3px 4px;border:0;outline:0;background:transparent;color:#101828;font-family:inherit;font-size:13px;font-weight:400;line-height:1.4}

@@ -20,7 +20,7 @@ type BadgeProps = Omit<HTMLAttributes<HTMLSpanElement>, 'color'> & {
 };
 
 const badgeStyles = `
-.ui-badge{display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;min-height:24px;padding:3px 9px;border:1px solid transparent;border-radius:999px;font-family:inherit;font-size:11px;font-weight:600;line-height:1.25;white-space:nowrap;vertical-align:middle;color-scheme:light}
+.ui-badge{display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;min-height:24px;padding:3px 9px;border:1px solid transparent;border-radius:7px;font-family:inherit;font-size:11px;font-weight:600;line-height:1.25;white-space:nowrap;vertical-align:middle;color-scheme:light}
 .ui-badge-sm{min-height:20px;padding:2px 7px;font-size:10px}
 .ui-badge-md{min-height:24px;padding:3px 9px;font-size:11px}
 .ui-badge-lg{min-height:28px;padding:4px 11px;font-size:12px}
@@ -34,7 +34,7 @@ const badgeStyles = `
 .ui-badge-icon>svg{display:block;width:100%;height:100%}
 .ui-badge-dot{position:relative;display:inline-block;flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:currentColor}
 .ui-badge-dot.ui-badge-pulse::after{position:absolute;inset:-3px;border:1px solid currentColor;border-radius:50%;content:"";animation:ui-badge-pulse 1.8s ease-out infinite}
-.ui-badge-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:rgba(255,255,255,.75);font-size:10px;font-variant-numeric:tabular-nums}
+.ui-badge-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:7px;background:rgba(255,255,255,.75);font-size:10px;font-variant-numeric:tabular-nums}
 .ui-badge-sm .ui-badge-count{height:16px;min-width:16px;padding:0 4px;font-size:9px}
 .ui-badge-lg .ui-badge-count{height:20px;min-width:20px;font-size:11px}
 .ui-badge-label{min-width:0}
