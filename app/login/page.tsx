@@ -69,7 +69,7 @@ export default function LoginPage() {
 
   const buttonClass = 'inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[#B55923] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5A332F] focus:outline-none focus:ring-4 focus:ring-[#2B5867]/20 disabled:cursor-not-allowed disabled:opacity-50';
 
-  return <main className="relative isolate flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F4F8FA] px-4 py-8 sm:px-6">
+  return <main className="relative isolate flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-8 sm:px-6">
     <GradientFloor />
     <section className="relative z-10 w-full max-w-md rounded-2xl border border-[#322124]/[0.14] bg-white p-8 text-center shadow-sm sm:p-10" aria-labelledby="login-title">
       <button type="button" role="button" aria-label="Enter access code" aria-expanded={codeOpen} onClick={toggleCodeForm} disabled={isSubmitting} className="mx-auto flex h-12 w-12 cursor-pointer items-center justify-center border-0 bg-transparent p-0 transition focus:outline-none focus:ring-2 focus:ring-[#2B5867] disabled:cursor-not-allowed"><svg viewBox="0 0 100 100" aria-hidden="true" className="h-12 w-12"><path fill="#06090E" d="M 0 56 A 56 56 0 0 1 56 0 L 56 26 A 30 30 0 0 0 26 56 Z"/><rect x="64" y="0" width="36" height="26" fill="#12303C"/><path fill="#B55923" d="M 35 56 A 21 21 0 0 1 56 35 L 56 100 L 35 100 Z"/><circle cx="80" cy="85" r="14" fill="#B55923"/></svg></button>
