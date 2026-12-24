@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.33',
-  summary: 'Removed the theme picker and restored The Terminal logo in the top-left header.'
+  version: '2.8.34',
+  summary: 'Fixed profile dropdown menu clicks and restored the top-left Terminal brand emblem.'
 };
