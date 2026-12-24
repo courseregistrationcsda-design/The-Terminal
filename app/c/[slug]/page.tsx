@@ -122,11 +122,11 @@ export default async function InquiryPage({ params, searchParams }: { params: Pr
   const description = signedCopy && customDescription ? customDescription : DEFAULT_DESCRIPTION;
   const channels = normalizeChannels(query.channels, query.channel);
   return (
-    <main className="min-h-dvh w-full overflow-x-hidden bg-[#F8FAFC] px-4 py-8 text-[#1E293B] sm:px-6 sm:py-12">
+    <main className="min-h-dvh w-full overflow-x-hidden bg-[#F4F8FA] px-4 py-8 text-[#475569] sm:px-6 sm:py-12">
       <div className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col justify-center">
         <header className="mb-6 text-center sm:mb-8">
-          <p className="text-sm font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
-          <h1 className="mt-3 text-3xl font-bold leading-tight sm:text-4xl">{title}</h1>
+          <p className="text-sm font-bold tracking-wide text-[#0F5C6E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
+          <h1 className="mt-3 text-3xl font-bold leading-tight text-[#0D2B3E] sm:text-4xl">{title}</h1>
           <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-md bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}
         </header>
         <InquiryForm program={slug} channels={channels.join(',')} />
