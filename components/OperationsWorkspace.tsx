@@ -95,7 +95,7 @@ function ComplianceSectionView({
     <ul className="list-disc space-y-2 pl-5 text-sm leading-7 text-slate-700">{section.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
   </section>;
 
-  if (section.kind === 'callout') return <aside className="compliance-doc-section rounded-2xl border border-blue-200 bg-blue-50 p-4">
+  if (section.kind === 'callout') return <aside className="compliance-doc-section rounded-md border border-blue-200 bg-blue-50 p-4">
     <h3 className="text-sm font-bold text-slate-900">{section.title}</h3>
     <p className="mt-2 text-sm leading-7 text-slate-700">{section.text}</p>
   </aside>;
@@ -110,7 +110,7 @@ function ComplianceSectionView({
     </div>
   </section>;
 
-  if (section.kind === 'checklist') return <section className="compliance-doc-section rounded-2xl border border-amber-200 bg-amber-50 p-4">
+  if (section.kind === 'checklist') return <section className="compliance-doc-section rounded-md border border-amber-200 bg-amber-50 p-4">
     <h3 className="mb-3 text-sm font-bold text-slate-900">{section.title}</h3>
     <p className="mb-3 text-xs leading-5 text-slate-700">Drill state is held in this browser tab only and is not saved to the submission database.</p>
     <ul className="space-y-3">{section.items.map((item, index) => {
