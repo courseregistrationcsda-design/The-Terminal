@@ -37,9 +37,9 @@ const styles = `
 .ui-date-range-months{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:14px}
 .ui-date-range-month{min-width:0}
 .ui-date-range-month-title{display:flex;min-height:40px;align-items:center;justify-content:center;color:#0D2B3E;font-size:14px;font-weight:700}
-.ui-date-range-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.ui-date-range-grid{display:grid;grid-template-columns:repeat(7,minmax(44px,1fr));gap:0}
 .ui-date-range-weekday{display:grid;height:32px;place-items:center;color:#64748B;font-size:10px;font-weight:700}
-.ui-date-range-day{position:relative;display:grid;min-width:0;min-height:40px;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#334155;font-family:inherit;font-size:12px;font-weight:550;cursor:pointer}
+.ui-date-range-day{position:relative;display:grid;min-width:44px;min-height:44px;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#334155;font-family:inherit;font-size:12px;font-weight:550;cursor:pointer}
 .ui-date-range-day:hover:not(:disabled){background:#F1F5F9}
 .ui-date-range-day[data-start="true"],.ui-date-range-day[data-end="true"]{z-index:1;border-color:#0F5C6E;background:#0F5C6E;color:#FFFFFF;font-weight:750}
 .ui-date-range-day[data-in-range="true"]{border-radius:0;background:#E6F2F4;color:#0D2B3E}
@@ -47,7 +47,7 @@ const styles = `
 .ui-date-range-day[data-start="true"][data-end="true"]{border-radius:8px}
 .ui-date-range-day[data-today="true"]:not([data-start="true"]):not([data-end="true"]){border-color:#99C5CD}
 .ui-date-range-day:disabled{color:#CBD5E1;cursor:not-allowed}
-.ui-date-range-empty{height:40px}
+.ui-date-range-empty{min-width:44px;height:44px}
 .ui-date-range-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid #E2E8F0}
 .ui-date-range-summary{color:#475569;font-size:12px;line-height:1.4}
 .ui-date-range-actions{display:flex;gap:8px}
@@ -100,23 +100,50 @@ function monthDays(date: Date) {
 export function DateRangePicker({ value, defaultValue = emptyRange, onChange, presets = [], minDate, maxDate, disabledDates = [], placeholder = 'Select date range', disabled = false, align = 'left', className = '' }: DateRangePickerProps) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef(false);
   const controlled = value !== undefined;
   const [internalValue, setInternalValue] = useState<DateRangeValue>(defaultValue);
   const currentValue = controlled ? value : internalValue;
   const [draft, setDraft] = useState<DateRangeValue>(currentValue);
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  openRef.current = open;
   const [visibleMonth, setVisibleMonth] = useState(() => monthStart(fromIso(currentValue.start || manilaToday())));
   const [activeStart, setActiveStart] = useState(true);
 
   useEffect(() => setDraft(currentValue), [currentValue.start, currentValue.end]);
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => { if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    if (!open) {
+      if (restoreFocusRef.current) {
+        restoreFocusRef.current = false;
+        const frame = window.requestAnimationFrame(() => triggerRef.current?.focus());
+        return () => window.cancelAnimationFrame(frame);
+      }
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const selected = popoverRef.current?.querySelector<HTMLElement>('.ui-date-range-day[aria-pressed="true"]');
+      const first = popoverRef.current?.querySelector<HTMLElement>('.ui-date-range-day:not(:disabled)');
+      (selected || first || popoverRef.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+    });
+    const onPointerDown = (event: PointerEvent) => { if (event.target instanceof Node && !rootRef.current?.contains(event.target)) closePicker(false); };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closePicker(); return; }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(popoverRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') || []);
+      if (!focusable.length) { event.preventDefault(); popoverRef.current?.focus(); return; }
+      const first = focusable[0]; const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !popoverRef.current?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !popoverRef.current?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
-    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+    return () => { window.cancelAnimationFrame(frame); document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
   }, [open]);
+
+  function closePicker(restoreFocus = true) { if(!openRef.current)return;restoreFocusRef.current = restoreFocus; setOpen(false); }
 
   function commit(next: DateRangeValue) {
     if (!controlled) setInternalValue(next);
@@ -140,23 +167,23 @@ export function DateRangePicker({ value, defaultValue = emptyRange, onChange, pr
   function clear() {
     commit(emptyRange);
     setActiveStart(true);
-    setOpen(false);
+    closePicker();
   }
 
   function apply() {
     if (!draft.start || !draft.end) return;
     commit(draft);
-    setOpen(false);
+    closePicker();
   }
 
   const label = currentValue.start && currentValue.end ? `${shortDate(currentValue.start)} – ${shortDate(currentValue.end)}` : currentValue.start ? `${shortDate(currentValue.start)} – …` : '';
 
   return <div ref={rootRef} className={`ui-date-range${className ? ` ${className}` : ''}`}>
     <style href="ui-date-range-picker" precedence="default">{styles}</style>
-    <button id={`${id}-trigger`} type="button" className="ui-date-range-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${id}-popover`} disabled={disabled} onClick={() => { setDraft(currentValue); setVisibleMonth(monthStart(fromIso(currentValue.start || manilaToday()))); setOpen(value => !value); }}>
+    <button ref={triggerRef} id={`${id}-trigger`} type="button" className="ui-date-range-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${id}-popover`} disabled={disabled} onClick={() => { if(open){closePicker();return;}restoreFocusRef.current=false;setDraft(currentValue);setVisibleMonth(monthStart(fromIso(currentValue.start || manilaToday())));setOpen(true); }}>
       <span className="ui-date-range-trigger-text">{label || placeholder}</span><span aria-hidden="true">▦</span>
     </button>
-    {open && <section id={`${id}-popover`} className="ui-date-range-popover" data-align={align} role="dialog" aria-label="Choose a date range" aria-modal="true">
+    {open && <section ref={popoverRef} tabIndex={-1} id={`${id}-popover`} className="ui-date-range-popover" data-align={align} role="dialog" aria-label="Choose a date range" aria-modal="true">
       <div className="ui-date-range-top"><div className="ui-date-range-presets">{presets.map(preset => <button key={preset.id} type="button" className="ui-date-range-button" onClick={() => presetRange(preset)}>{preset.label}</button>)}</div><div className="ui-date-range-month-nav"><button type="button" className="ui-date-range-button" aria-label="Previous month" onClick={() => setVisibleMonth(month => addMonths(month, -1))}>‹</button><button type="button" className="ui-date-range-button" aria-label="Next month" onClick={() => setVisibleMonth(month => addMonths(month, 1))}>›</button></div></div>
       <div className="ui-date-range-months">{[visibleMonth, addMonths(visibleMonth, 1)].map(month => {
         const { count, mondayOffset } = monthDays(month);

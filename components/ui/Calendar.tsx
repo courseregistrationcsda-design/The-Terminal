@@ -39,7 +39,7 @@ const styles = `
 .ui-calendar-time-label span{position:relative;top:-7px}
 .ui-calendar-day-column{position:relative;border-right:1px solid #F1F5F9;background:repeating-linear-gradient(to bottom,transparent 0,transparent 67px,#F1F5F9 67px,#F1F5F9 68px)}
 .ui-calendar-day-column:last-child{border-right:0}
-.ui-calendar-event{position:absolute;right:4px;left:4px;z-index:2;display:block;min-height:36px;overflow:hidden;padding:6px 7px;border:1px solid color-mix(in srgb,var(--event-color) 28%,white);border-left:3px solid var(--event-color);border-radius:6px;background:color-mix(in srgb,var(--event-color) 10%,white);color:#0D2B3E;text-align:left;font:inherit;cursor:pointer}
+.ui-calendar-event{position:absolute;right:4px;left:4px;z-index:2;display:block;min-height:44px;overflow:hidden;padding:6px 7px;border:1px solid color-mix(in srgb,var(--event-color) 28%,white);border-left:3px solid var(--event-color);border-radius:6px;background:color-mix(in srgb,var(--event-color) 10%,white);color:#0D2B3E;text-align:left;font:inherit;cursor:pointer}
 .ui-calendar-event strong{display:block;overflow:hidden;font-size:10px;font-weight:700;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
 .ui-calendar-event span{display:block;margin-top:2px;color:#475569;font-size:9px;line-height:1.3}
 .ui-calendar-now{position:absolute;right:0;left:64px;z-index:4;height:2px;background:#0F5C6E;pointer-events:none}
@@ -59,7 +59,7 @@ const styles = `
 .ui-calendar-month-cell[data-today="true"]{border-color:#0F5C6E}
 .ui-calendar-month-date{display:flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:50%;color:#334155;font-size:11px;font-weight:650}
 .ui-calendar-month-cell[data-today="true"] .ui-calendar-month-date{background:#0F5C6E;color:#FFFFFF}
-.ui-calendar-month-event{display:block;width:100%;overflow:hidden;margin-top:3px;padding:3px 5px;border:0;border-left:2px solid var(--event-color);border-radius:4px;background:color-mix(in srgb,var(--event-color) 10%,white);color:#334155;text-align:left;text-overflow:ellipsis;white-space:nowrap;font:inherit;font-size:9px;cursor:pointer}
+.ui-calendar-month-event{display:block;width:100%;overflow:hidden;margin-top:3px;padding:3px 5px;border:0;min-height:44px;border-left:2px solid var(--event-color);border-radius:6px;background:color-mix(in srgb,var(--event-color) 10%,white);color:#334155;text-align:left;text-overflow:ellipsis;white-space:nowrap;font:inherit;font-size:9px;cursor:pointer}
 .ui-calendar-year{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;padding:14px}
 .ui-calendar-year-month{padding:11px;border:1px solid #E2E8F0;border-radius:10px;background:#FFFFFF}
 .ui-calendar-year-month h3{margin:0 0 8px;color:#0D2B3E;font-size:12px;font-weight:700}
@@ -87,6 +87,7 @@ function weekday(value: string) { return parseKey(value).getUTCDay(); }
 function monthStartKey(value: string) { return `${value.slice(0, 7)}-01`; }
 function monthTitle(value: string) { return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(parseKey(value)); }
 function eventKey(value: string) { const parsed = new Date(value); return Number.isNaN(parsed.getTime()) && !/^\d{4}-\d{2}-\d{2}$/.test(value) ? '' : dateKey(value); }
+function eventOccursOn(event: CalendarEvent, key: string) { const start=eventKey(event.start); const end=event.end?eventKey(event.end)||start:start; return Boolean(start&&end&&key>=start&&key<=end); }
 function clockParts(value: Date) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(value);
   return { hour: Number(parts.find(part => part.type === 'hour')?.value || 0), minute: Number(parts.find(part => part.type === 'minute')?.value || 0) };
@@ -166,27 +167,31 @@ export function Calendar({ events, date, onDateChange, view, onViewChange, days 
       const offset = weekday(monthKey);
       return <article className="ui-calendar-year-month" key={monthKey}><h3>{monthTitle(monthKey)}</h3><div className="ui-calendar-year-grid">{Array.from({ length: offset }, (_, index) => <span key={`blank-${index}`} />)}{Array.from({ length: count }, (_, index) => {
         const key = `${monthKey.slice(0, 7)}-${pad(index + 1)}`;
-        return <span className="ui-calendar-year-day" key={key} data-today={key === todayKey} data-has-event={events.some(event => eventKey(event.start) === key)}>{index + 1}</span>;
+        return <span className="ui-calendar-year-day" key={key} data-today={key === todayKey} data-has-event={events.some(event => eventOccursOn(event,key))}>{index + 1}</span>;
       })}</div></article>;
     })}</div> : currentView === 'month' ? <div className="ui-calendar-scroll"><div className="ui-calendar-month">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span className="ui-calendar-month-head" key={day}>{day}</span>)}{Array.from({ length: 42 }, (_, index) => {
       const first = parseKey(monthStartKey(selectedKey));
       const offset = first.getUTCDay();
       const current = new Date(Date.UTC(year, month, index - offset + 1, 12));
       const key = keyFromDate(current);
-      const eventsOnDate = events.filter(event => eventKey(event.start) === key).slice(0, 3);
+      const eventsOnDate = events.filter(event => eventOccursOn(event,key)).slice(0, 3);
       return <div className="ui-calendar-month-cell" key={key} data-outside={current.getUTCMonth() !== month} data-today={key === todayKey}><span className="ui-calendar-month-date">{current.getUTCDate()}</span>{eventsOnDate.map(event => <button type="button" key={event.id} className="ui-calendar-month-event" style={{ '--event-color': event.color || '#0F5C6E' } as CSSProperties} onClick={() => { setSelectedEventId(event.id); onEventClick?.(event); }}>{event.title}</button>)}</div>;
-    })}</div></div> : <div className={currentView === 'day' ? 'ui-calendar-day-layout' : ''}><div className="ui-calendar-scroll"><div className="ui-calendar-timegrid" style={{ '--calendar-days': dayKeys.length } as CSSProperties}><div className="ui-calendar-time-head">GMT+8</div>{dayKeys.map(key => <div className="ui-calendar-time-head" data-today={key === todayKey} key={`head-${key}`}>{dateLabel(key)}</div>)}{hours.map(hour => <div key={`hour-${hour}`} className="ui-calendar-time-label" style={{ gridColumn: 1, gridRow: `${hour - safeStartHour + 2} / span 1` }}><span>{new Intl.DateTimeFormat('en-PH', { timeZone: 'UTC', hour: 'numeric', hour12: true }).format(new Date(Date.UTC(2000, 0, 1, hour)))}</span></div>)}{dayKeys.map((key, index) => <div key={`col-${key}`} className="ui-calendar-day-column" style={{ gridColumn: index + 2, gridRow: `2 / span ${hours.length}` }}>{scheduleEvents.filter(event => eventKey(event.start) === key).map(event => {
-        const start = new Date(event.start);
-        const end = event.end ? new Date(event.end) : new Date(start.getTime() + 30 * 60_000);
-        const startParts = Number.isNaN(start.getTime()) ? { hour: safeStartHour, minute: 0 } : clockParts(start);
-        const endParts = Number.isNaN(end.getTime()) ? { hour: startParts.hour, minute: startParts.minute + 30 } : clockParts(end);
-        const startMinute = startParts.hour * 60 + startParts.minute;
-        let duration = endParts.hour * 60 + endParts.minute - startMinute;
-        if (duration <= 0) duration = 30;
-        const top = Math.max(0, (startMinute - safeStartHour * 60) * 68 / 60);
-        const height = Math.max(36, duration * 68 / 60 - 3);
-        return eventButton(event, 'ui-calendar-event', { top, height });
-      })}</div>)}{dayKeys.includes(todayKey) && (() => { const { hour, minute } = clockParts(clock); if (hour < safeStartHour || hour >= safeEndHour) return null; const offset = dayKeys.indexOf(todayKey); return <div className="ui-calendar-now" style={{ top: `${52 + ((hour - safeStartHour) * 60 + minute) * 68 / 60}px`, left: `calc(64px + (100% - 64px) / ${dayKeys.length} * ${offset})`, width: `calc((100% - 64px) / ${dayKeys.length})` }}><span className="ui-calendar-now-label">Now</span></div>; })()}</div></div>{currentView === 'day' && <aside className="ui-calendar-attendees"><h3>{activeEvent?.title || 'Attendees'}</h3>{activeEvent ? <><p>{timeLabel(activeEvent.start)}{activeEvent.end ? ` – ${timeLabel(activeEvent.end)}` : ''}</p><ul>{(activeEvent.attendees || []).length ? activeEvent.attendees?.map((attendee, index) => <li key={`${attendee}-${index}`}>{attendee}</li>) : <li>No attendees listed.</li>}</ul></> : <p>Select an event to review its attendees.</p>}</aside>}</div>}
+    })}</div></div> : <div className={currentView === 'day' ? 'ui-calendar-day-layout' : ''}><div className="ui-calendar-scroll"><div className="ui-calendar-timegrid" style={{ '--calendar-days': dayKeys.length } as CSSProperties}><div className="ui-calendar-time-head">GMT+8</div>{dayKeys.map(key => <div className="ui-calendar-time-head" data-today={key === todayKey} key={`head-${key}`}>{dateLabel(key)}</div>)}{hours.map(hour => <div key={`hour-${hour}`} className="ui-calendar-time-label" style={{ gridColumn: 1, gridRow: `${hour - safeStartHour + 2} / span 1` }}><span>{new Intl.DateTimeFormat('en-PH', { timeZone: 'UTC', hour: 'numeric', hour12: true }).format(new Date(Date.UTC(2000, 0, 1, hour)))}</span></div>)}{dayKeys.map((key, index) => <div key={`col-${key}`} className="ui-calendar-day-column" style={{ gridColumn: index + 2, gridRow: `2 / span ${hours.length}` }}>{(() => {
+        const dayEvents=scheduleEvents.filter(event=>eventOccursOn(event,key));
+        const positioned:Array<{event:CalendarEvent;startMinute:number;endMinute:number;top:number;height:number;lane:number}>=[];
+        const laneEnds:number[]=[];
+        const intervals=dayEvents.map(event=>{
+          const startDate=new Date(event.start);const endDate=event.end?new Date(event.end):new Date(startDate.getTime()+30*60_000);
+          const startKey=eventKey(event.start);const endKey=event.end?eventKey(event.end)||startKey:startKey;
+          const startParts=startKey===key&&!Number.isNaN(startDate.getTime())?clockParts(startDate):{hour:safeStartHour,minute:0};
+          const endParts=endKey===key&&!Number.isNaN(endDate.getTime())?clockParts(endDate):{hour:safeEndHour,minute:0};
+          const startMinute=startParts.hour*60+startParts.minute;let endMinute=endParts.hour*60+endParts.minute;
+          if(endMinute<=startMinute)endMinute=Math.min(safeEndHour*60,startMinute+30);
+          return {event,startMinute,endMinute};
+        }).sort((left,right)=>left.startMinute-right.startMinute||right.endMinute-left.endMinute);
+        for(const interval of intervals){let lane=laneEnds.findIndex(endMinute=>endMinute<=interval.startMinute);if(lane<0)lane=laneEnds.length;laneEnds[lane]=interval.endMinute;positioned.push({...interval,lane,top:Math.max(0,(interval.startMinute-safeStartHour*60)*68/60),height:Math.max(44,(interval.endMinute-interval.startMinute)*68/60-3)});}
+        return positioned.map(item=>{const cluster=positioned.filter(other=>other.startMinute<item.endMinute&&other.endMinute>item.startMinute);const laneCount=Math.max(1,...cluster.map(other=>other.lane+1));return eventButton(item.event,'ui-calendar-event',{top:item.top,height:item.height,left:`calc(4px + (100% - 12px) * ${item.lane} / ${laneCount})`,width:`calc((100% - 12px) / ${laneCount} - 2px)`,right:'auto'});});
+      })()}</div>)}{dayKeys.includes(todayKey) && (() => { const { hour, minute } = clockParts(clock); if (hour < safeStartHour || hour >= safeEndHour) return null; const offset = dayKeys.indexOf(todayKey); return <div className="ui-calendar-now" style={{ top: `${52 + ((hour - safeStartHour) * 60 + minute) * 68 / 60}px`, left: `calc(64px + (100% - 64px) / ${dayKeys.length} * ${offset})`, width: `calc((100% - 64px) / ${dayKeys.length})` }}><span className="ui-calendar-now-label">Now</span></div>; })()}</div></div>{currentView === 'day' && <aside className="ui-calendar-attendees"><h3>{activeEvent?.title || 'Attendees'}</h3>{activeEvent ? <><p>{timeLabel(activeEvent.start)}{activeEvent.end ? ` – ${timeLabel(activeEvent.end)}` : ''}</p><ul>{(activeEvent.attendees || []).length ? activeEvent.attendees?.map((attendee, index) => <li key={`${attendee}-${index}`}>{attendee}</li>) : <li>No attendees listed.</li>}</ul></> : <p>Select an event to review its attendees.</p>}</aside>}</div>}
     {(currentView === 'day' || currentView === 'week') && scheduleEvents.length === 0 && <p className="ui-calendar-empty">No scheduled events for this period.</p>}
   </section>;
 }
