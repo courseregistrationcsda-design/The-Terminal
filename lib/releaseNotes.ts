@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.45',
-  summary: 'Added preferred reply channels and a reference-ready Messenger handoff for quick inquiries.'
+  version: '2.9.0',
+  summary: 'Purged redundant Operations widgets, removed broken Email Forwarding toggle, and rebuilt compact Analytics.'
 };
