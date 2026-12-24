@@ -373,7 +373,7 @@ export default function OperationsWorkspace({
         body.compliance-print-mode .compliance-modal-backdrop,
         body.compliance-print-mode .compliance-modal-backdrop * { visibility: visible !important; }
         body.compliance-print-mode .compliance-modal-backdrop { position: static !important; display: block !important; width: 100% !important; height: auto !important; min-height: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important; }
-        body.compliance-print-mode .compliance-modal-card { display: block !important; width: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+        body.compliance-print-mode .compliance-modal-card { display: block !important; width: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; overflow: visible !important; border: 0 !important; border-radius: 16px !important; box-shadow: none !important; }
         body.compliance-print-mode .compliance-doc-scroll { display: block !important; max-height: none !important; overflow: visible !important; padding: 0 !important; }
         body.compliance-print-mode .compliance-print-sheet { width: 100% !important; max-width: none !important; margin: 0 !important; }
         body.compliance-print-mode .compliance-print-hide { display: none !important; }
