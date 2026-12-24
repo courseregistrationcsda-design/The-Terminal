@@ -50,6 +50,9 @@ export function Textarea({ label, description, hint, error, optional = false, co
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [characterCount, setCharacterCount] = useState(() => String(value ?? defaultValue ?? '').length);
   const [internalExpanded, setInternalExpanded] = useState(false);
+  useEffect(() => {
+    if (value !== undefined) setCharacterCount(String(value).length);
+  }, [value]);
   const isExpanded = expanded ?? internalExpanded;
   const safeMinRows = Math.max(1, Math.floor(Number.isFinite(minRows) ? minRows : 3));
   const safeMaxRows = Math.max(safeMinRows, Math.floor(Number.isFinite(maxRows) ? maxRows : 10));
@@ -76,16 +79,18 @@ export function Textarea({ label, description, hint, error, optional = false, co
     const element = textareaRef.current;
     if (!element) return;
     let frame = window.requestAnimationFrame(measureHeight);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    let measuredWidth = element.getBoundingClientRect().width;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+      const nextWidth = entries[0]?.contentRect.width ?? element.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - measuredWidth) < 1) return;
+      measuredWidth = nextWidth;
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(measureHeight);
     });
-    if (element.parentElement) observer?.observe(element.parentElement);
-    window.addEventListener('resize', measureHeight);
+    observer?.observe(element);
     return () => {
       window.cancelAnimationFrame(frame);
       observer?.disconnect();
-      window.removeEventListener('resize', measureHeight);
     };
   }, [safeMinRows, rowLimit, value, defaultValue]);
 
@@ -97,7 +102,7 @@ export function Textarea({ label, description, hint, error, optional = false, co
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     onKeyDown?.(event);
-    if (onSubmitShortcut && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    if (onSubmitShortcut && !event.repeat && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !event.defaultPrevented && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault();
       onSubmitShortcut(event.currentTarget.value);
     }
@@ -110,7 +115,7 @@ export function Textarea({ label, description, hint, error, optional = false, co
   }
 
   const describedBy = [ariaDescribedBy, visibleHint != null ? descriptionId : null, error != null ? errorId : null].filter(Boolean).join(' ') || undefined;
-  const formattedCount = new Intl.NumberFormat();
+  const formattedCount = new Intl.NumberFormat('en-US');
   const countOverLimit = maxLength !== undefined && characterCount > maxLength;
 
   return (

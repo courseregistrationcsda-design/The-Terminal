@@ -68,16 +68,28 @@ function graphemes(value: string): string[] {
   if (typeof Intl.Segmenter === 'function') {
     return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value), part => part.segment);
   }
-  return Array.from(value);
+  const segments: string[] = [];
+  let regionalCount = 0;
+  for (const point of Array.from(value)) {
+    const code = point.codePointAt(0) ?? 0;
+    const isRegional = code >= 0x1f1e6 && code <= 0x1f1ff;
+    const isExtend = /\p{M}/u.test(point) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0x1f3fb && code <= 0x1f3ff);
+    const previous = segments.length ? segments[segments.length - 1] : '';
+    if (segments.length && (isExtend || point === '\u200d' || previous.endsWith('\u200d') || (isRegional && regionalCount % 2 === 1))) {
+      segments[segments.length - 1] += point;
+    } else {
+      segments.push(point);
+    }
+    regionalCount = isRegional ? regionalCount + 1 : 0;
+  }
+  return segments;
 }
 
 function initialsFor(name: string) {
-  const normalized = name.normalize('NFKC')
-    .replace(/^[\s"'“”‘’()[\]{}<>]+/u, '')
-    .replace(/\s+(?:Jr\.?|Sr\.?|II|III|IV)\s*$/iu, '')
-    .replace(/[\s"'“”‘’()[\]{}<>]+$/u, '')
-    .trim();
-  const parts = normalized.split(/\s+/u).filter(Boolean);
+  const stripEdgePunctuation = (part: string) => part.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, '');
+  const parts = name.normalize('NFKC').trim().split(/\s+/u).map(stripEdgePunctuation).filter(Boolean);
+  const isSuffix = (part: string) => /^(?:jr|sr|ii|iii|iv)\.?$/iu.test(part);
+  while (parts.length > 1 && isSuffix(parts[parts.length - 1])) parts.pop();
   if (!parts.length) return '?';
   const firstPart = graphemes(parts[0]);
   const first = firstPart[0] ?? '?';
@@ -137,7 +149,7 @@ export function AvatarGroup({ avatars, max = 4, size = 32, shape = 'circle', tot
   const overflow = Math.max(0, availableTotal - shown.length);
   const groupLabel = ariaLabel ?? `${label}: ${availableTotal}`;
   const pixels = typeof size === 'number' ? Math.max(16, Math.min(160, Math.round(size))) : ({ xs: 24, sm: 30, md: 38, lg: 48, xl: 64 } as const)[size];
-  const overflowLabel = overflow > 99 ? '99+' : `+${new Intl.NumberFormat().format(overflow)}`;
+  const overflowLabel = overflow > 99 ? '99+' : `+${new Intl.NumberFormat('en-US').format(overflow)}`;
   return (
     <>
       <style href="ui-avatar" precedence="default">{avatarStyles}</style>
