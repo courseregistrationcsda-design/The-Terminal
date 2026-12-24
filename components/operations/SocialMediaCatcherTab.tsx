@@ -11,6 +11,8 @@ const CHANNELS: Channel[] = ['facebook', 'instagram', 'tiktok', 'messenger'];
 const COLORS = ['#B55923', '#12303C', '#2B5867', '#5A332F', '#06090E'];
 const SOURCE_EMAIL = 'courseregistration.csda@gmail.com';
 const FALLBACK_BASE_URL = 'https://theterminal-lake.vercel.app';
+const CARD_WIDTH = 1200;
+const CARD_HEIGHT = 630;
 function resolveBaseUrl() {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (!configured) return FALLBACK_BASE_URL;
@@ -85,34 +87,34 @@ export default function SocialMediaCatcherTab() {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
-    canvas.width = 1200;
-    canvas.height = 630;
+    canvas.width = CARD_WIDTH;
+    canvas.height = CARD_HEIGHT;
     context.fillStyle = accent;
-    context.fillRect(0, 0, 1200, 630);
+    context.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
     context.fillStyle = 'rgba(255,255,255,.12)';
     context.beginPath();
     context.arc(1050, 80, 330, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = '#FFFFFF';
-    context.font = '700 28px Arial, sans-serif';
-    context.fillText('CORDILLERA SCHOOL OF DIGITAL ARTS', 84, 110);
-    let headlineSize = 64;
+    context.font = '700 24px Arial, sans-serif';
+    context.fillText('CORDILLERA SCHOOL OF DIGITAL ARTS', 64, 78);
+    let headlineSize = 60;
     let headlineLines: string[] = [];
     do {
       context.font = `700 ${headlineSize}px Arial, sans-serif`;
-      headlineLines = wrapCanvasText(context, displayHeadline.slice(0, 90), 1000);
-      if (headlineLines.length <= 4 || headlineSize <= 36) break;
-      headlineSize -= 4;
-    } while (headlineSize > 32);
-    const headlineLineHeight = headlineSize + 8;
-    headlineLines.forEach((line, index) => context.fillText(line, 84, 205 + index * headlineLineHeight));
-    const subtitleSize = 28;
-    context.font = `400 ${subtitleSize}px Arial, sans-serif`;
-    const subtitleLines = wrapCanvasText(context, subtitle.slice(0, 160), 1000);
-    const subtitleY = 225 + headlineLines.length * headlineLineHeight;
-    subtitleLines.forEach((line, index) => context.fillText(line, 84, subtitleY + index * 36));
-    context.font = '700 22px Arial, sans-serif';
-    context.fillText('BAGUIO CITY  ·  INQUIRE TODAY', 84, 600);
+      headlineLines = wrapCanvasText(context, displayHeadline.slice(0, 90), CARD_WIDTH - 128);
+      if (headlineLines.length <= 4 || headlineSize <= 40) break;
+      headlineSize -= 2;
+    } while (headlineSize > 38);
+    const headlineLineHeight = Math.ceil(headlineSize * 1.08);
+    const headlineStartY = 168;
+    headlineLines.forEach((line, index) => context.fillText(line, 64, headlineStartY + index * headlineLineHeight));
+    context.font = '400 25px Arial, sans-serif';
+    const subtitleLines = wrapCanvasText(context, subtitle.slice(0, 160), CARD_WIDTH - 128);
+    const subtitleY = headlineStartY + headlineLines.length * headlineLineHeight + 8;
+    subtitleLines.forEach((line, index) => context.fillText(line, 64, subtitleY + index * 32));
+    context.font = '700 20px Arial, sans-serif';
+    context.fillText('BAGUIO CITY  ·  INQUIRE TODAY', 64, CARD_HEIGHT - 50);
   }, [accent, displayHeadline, posterMode, subtitle]);
 
   function resetCopiedLink() { setCopied(false); setShareLink(''); setFallbackLink(''); }
@@ -179,14 +181,20 @@ export default function SocialMediaCatcherTab() {
     setBusy(true);
     setStatus('Uploading poster...');
     try {
-      const bitmap = await createImageBitmap(file, { resizeWidth: 1200, resizeHeight: 1200, resizeQuality: 'high' });
-      const scale = Math.min(1, 1200 / bitmap.width, 1200 / bitmap.height);
+      const bitmap = await createImageBitmap(file);
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.width = CARD_WIDTH;
+      canvas.height = CARD_HEIGHT;
       const context = canvas.getContext('2d');
-      if (!context) throw new Error('Unable to prepare image for upload.');
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (!context) { bitmap.close(); throw new Error('Unable to prepare image for upload.'); }
+      context.fillStyle = '#FFFFFF';
+      context.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+      const scale = Math.min(CARD_WIDTH / bitmap.width, CARD_HEIGHT / bitmap.height);
+      const drawWidth = Math.round(bitmap.width * scale);
+      const drawHeight = Math.round(bitmap.height * scale);
+      const drawX = Math.round((CARD_WIDTH - drawWidth) / 2);
+      const drawY = Math.round((CARD_HEIGHT - drawHeight) / 2);
+      context.drawImage(bitmap, drawX, drawY, drawWidth, drawHeight);
       bitmap.close();
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Unable to convert image to WebP.')), 'image/webp', 0.86));
       if (blob.type !== 'image/webp') throw new Error('WebP conversion is unavailable in this browser.');
@@ -202,8 +210,11 @@ export default function SocialMediaCatcherTab() {
       } finally { window.clearTimeout(timeout); }
       if (!response.ok || typeof result.publicUrl !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'Graphic upload failed.');
       if (uploadSequence !== uploadSequenceRef.current) return;
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = URL.createObjectURL(blob);
+      setLocalPosterPreview(previewUrlRef.current);
       setUploadedPoster(result.publicUrl);
-      setStatus('Poster ready');
+      setStatus('Poster ready · 1200 × 630');
     } catch (error) {
       if (uploadSequence === uploadSequenceRef.current) setStatus(error instanceof DOMException && error.name === 'AbortError' ? 'Poster upload timed out. Please try again.' : error instanceof Error ? error.message : 'Graphic upload failed.');
     } finally {
@@ -295,7 +306,7 @@ export default function SocialMediaCatcherTab() {
     </div>
     <div className="min-w-0 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap gap-2"><button type="button" aria-pressed={previewMode === 'FacebookFeedCard'} onClick={() => setPreviewMode('FacebookFeedCard')} className={`${buttonBase} ${previewMode === 'FacebookFeedCard' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Facebook Feed Card</button><button type="button" aria-pressed={previewMode === 'MobileForm375px'} onClick={() => setPreviewMode('MobileForm375px')} className={`${buttonBase} ${previewMode === 'MobileForm375px' ? 'border-[#0F766E] bg-[#0F766E] text-white' : 'border-[#CBD5E1] bg-white text-[#1E293B]'}`}>Mobile Form (375px)</button></div>
-      <div className={`${previewMode === 'FacebookFeedCard' ? '' : 'hidden'} mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-sm`}><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={1200} height={630} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center border-2 border-dashed border-[#94A3B8] bg-[#F8FAFC] p-5 text-center text-sm font-semibold text-[#334155]">Select a JPG, PNG, or WebP image on the left to preview your 1200×630 card</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{PREVIEW_HOST}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div>{previewMode === 'MobileForm375px' && <div className="mt-5">{phonePreview}</div>}
+      <div className={`${previewMode === 'FacebookFeedCard' ? '' : 'hidden'} mx-auto mt-5 w-full max-w-[640px] overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-sm`}><div className="aspect-[1200/630] w-full overflow-hidden" style={{ backgroundColor: accent }}>{posterMode === 'GenerateBrandedCard' ? <canvas ref={canvasRef} width={CARD_WIDTH} height={CARD_HEIGHT} aria-label="Generated social card preview" className="h-full w-full object-cover" /> : posterUrl ? <img src={posterUrl} alt="Social card poster" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center border-2 border-dashed border-[#94A3B8] bg-[#F8FAFC] p-5 text-center text-sm font-semibold text-[#334155]">Select a JPG, PNG, or WebP image on the left to preview your 1200×630 card</div>}</div><div className="p-4"><p className="break-all text-xs font-medium uppercase tracking-wide text-[#64748B]">{PREVIEW_HOST}</p><h3 className="mt-1 break-words text-base font-bold text-[#1E293B]">{displayHeadline}</h3><p className="mt-1 break-words text-sm leading-5 text-[#475569]">{subtitle}</p></div></div>{previewMode === 'MobileForm375px' && <div className="mt-5">{phonePreview}</div>}
       <p className="mt-4 break-all text-xs text-[#475569]">{formLink}</p>
     </div>
   </section>;
