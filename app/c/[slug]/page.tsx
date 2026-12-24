@@ -127,7 +127,7 @@ export default async function InquiryPage({ params, searchParams }: { params: Pr
         <header className="mb-6 text-center sm:mb-8">
           <p className="text-sm font-bold tracking-wide text-[#0F766E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
           <h1 className="mt-3 text-3xl font-bold leading-tight sm:text-4xl">{title}</h1>
-          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-full bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}
+          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-md bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}
         </header>
         <InquiryForm program={slug} channels={channels.join(',')} />
         <footer className="mt-8 text-center text-sm font-medium text-[#475569]">Crafted by CSDA Baguio</footer>
