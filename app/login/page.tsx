@@ -1,17 +1,27 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { OtpInput } from '@/components/ui/OtpInput';
 
 export default function LoginPage() {
   const [codeOpen, setCodeOpen] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isVerified, setIsVerified] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const codeRef = useRef('');
+
+  function updateCode(value: string) {
+    codeRef.current = value;
+    setCode(value);
+  }
 
   function toggleCodeForm() {
     setCodeOpen(open => !open);
-    setCode('');
+    updateCode('');
     setError('');
+    setIsVerified(false);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -19,19 +29,21 @@ export default function LoginPage() {
     if (isSubmitting) return;
     setIsSubmitting(true);
     setError('');
+    setIsVerified(false);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8_000);
     try {
       const response = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code: codeRef.current }),
         signal: controller.signal,
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || result?.ok !== true) {
         throw new Error(result?.error || 'Unable to sign in. Please try again.');
       }
+      setIsVerified(true);
       try {
         window.sessionStorage.removeItem('terminal_session_timeout');
         window.sessionStorage.removeItem('terminal_session_locked');
@@ -54,7 +66,6 @@ export default function LoginPage() {
     }
   }
 
-  const inputClass = 'min-h-12 w-full rounded-xl border border-[#322124]/[0.14] bg-white px-4 text-base tracking-[.35em] text-[#06090E] outline-none transition placeholder:text-[#322124] focus:border-[#2B5867] focus:ring-4 focus:ring-[#2B5867]/20';
   const buttonClass = 'inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#B55923] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5A332F] focus:outline-none focus:ring-4 focus:ring-[#2B5867]/20 disabled:cursor-not-allowed disabled:opacity-50';
 
   return <main className="flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F8FAFC] px-4 py-8 sm:px-6">
@@ -64,10 +75,24 @@ export default function LoginPage() {
       <h1 id="login-title" className="mt-2 text-2xl font-semibold tracking-tight text-[#06090E]">The Terminal</h1>
       <p className="mt-2 text-sm leading-6 text-[#322124]">Secure registrar workspace access</p>
 
-      {codeOpen ? <form onSubmit={submit} className="mt-7 space-y-4">
-        <label className="sr-only" htmlFor="access-code">6-digit access code</label>
-        <input id="access-code" type="password" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="off" autoFocus required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className={inputClass} placeholder="Enter 6-digit code" />
-        {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-left text-sm leading-5 text-rose-800">{error}</p>}
+      {codeOpen ? <form ref={formRef} onSubmit={submit} className="mt-7 space-y-4">
+        <OtpInput
+          length={6}
+          separator
+          autoFocus
+          numeric
+          value={code}
+          onChange={updateCode}
+          onComplete={completedCode => {
+            codeRef.current = completedCode;
+            formRef.current?.requestSubmit();
+          }}
+          status={isVerified ? 'success' : isSubmitting ? 'verifying' : error ? 'error' : 'idle'}
+          errorMessage={error}
+          disabled={isSubmitting}
+          label="6-digit access code"
+          className="text-left"
+        />
         <button type="submit" disabled={isSubmitting || code.length !== 6} className={buttonClass}>{isSubmitting ? 'Signing in…' : 'Continue'}</button>
       </form> : <p className="mt-7 text-xs leading-5 text-[#322124]">Authorized personnel access only</p>}
     </section>

@@ -6,13 +6,39 @@ import { loadCsdaComplianceDocument } from '@/lib/csdaComplianceDocs';
 import InteractiveUserGuide from '@/components/operations/InteractiveUserGuide';
 import type { ComplianceDocument, ComplianceSection } from '@/lib/csdaComplianceTypes';
 import { ActionButton } from '@/components/ui/ActionButton';
-import { Avatar } from '@/components/ui/Avatar';
+import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { ConfirmMorph } from '@/components/ui/ConfirmMorph';
 import { TagInput } from '@/components/ui/TagInput';
 import { Toast } from '@/components/ui/Toast';
+import { ContactSection, type ContactFormValues } from '@/components/ui/ContactSection';
 
 import { safeDateFormat } from '@/lib/safeDateFormat';
+
+async function submitSupportRequest(values: ContactFormValues) {
+  const response = await fetch('/api/catch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      app_id: 'terminal-support',
+      app_source: 'Registrar Desk & Technical Support',
+      source_email: 'courseregistration.csda@gmail.com',
+      email: values.email,
+      client_name: values.name,
+      status: 'New',
+      raw_payload: {
+        submission_type: 'Terminal Support Request',
+        name: values.name,
+        email: values.email,
+        topic: values.topic,
+        message: values.message,
+      },
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result?.ok !== true) throw new Error(result?.error || 'The support request could not be sent. Please try again.');
+}
+
 const COMPLIANCE_DOCUMENT_CATALOG = [
   { id: 'privacy-notice', number: '01', title: 'Privacy Notice & Consent', authority: 'RA 10173' },
   { id: 'pia-report', number: '02', title: 'Internal PIA Report', authority: 'IRR Rule VI' },
@@ -116,7 +142,8 @@ function AuthorizedPersonnelManager({notify}:{notify:(message:string,tone:'succe
   async function remove(row:StaffRosterRow){if(busy)return;setBusy(true);setError('');try{const response=await fetch('/api/staff',{method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({id:row.id})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Unable to remove staff.');notify(`${row.full_name} was removed.`,'success');await refresh()}catch(caught){const message=caught instanceof Error?caught.message:'Unable to remove staff.';setError(message);notify(message,'danger');throw caught}finally{setBusy(false)}}
   async function inviteBatch(){if(busy||inviteEmails.length===0)return;setBusy(true);setError('');let invited=0;const failures:string[]=[];const failedEmails:string[]=[];try{for(const address of inviteEmails){const localPart=address.split('@')[0].replace(/[._+-]+/g,' ').trim();const name=localPart.replace(/\b\w/g,letter=>letter.toUpperCase())||'Registrar';try{const response=await fetch('/api/staff',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fullName:name,email:address})});const result=await response.json().catch(()=>({}));if(!response.ok||result.emailSent===false)throw new Error(result.error||(result.emailSent===false?'Invite email was not sent':'Invite failed'));invited+=1}catch(caught){failures.push(`${address}: ${caught instanceof Error?caught.message:'Invite failed'}`);failedEmails.push(address)}}setInviteEmails(failedEmails);await refresh();const message=failures.length?`${invited} invited; ${failures.length} failed. ${failures.join(' · ')}`:`${invited} registrar${invited===1?'':'s'} invited.`;notify(message,failures.length?'danger':'success');if(failures.length)setError(message)}finally{setBusy(false)}}
   const registrars=rows.filter(row=>row.role!=='Owner');
-  return <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4"><header><h3 className="text-sm font-semibold text-slate-900">Authorized Personnel · Weekly OTPs</h3><p className="mt-1 text-xs leading-5 text-slate-500">Onboard registrars, send their initial code, rotate weekly codes, or suspend access.</p></header>
+  const personnelAvatars=rows.map(row=>({name:row.full_name,seed:row.id,status:row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)?'online' as const:'offline' as const}));
+  return <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4"><header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-slate-900">Authorized Personnel · Weekly OTPs</h3><p className="mt-1 text-xs leading-5 text-slate-500">Onboard registrars, send their initial code, rotate weekly codes, or suspend access.</p></div>{personnelAvatars.length>0&&<AvatarGroup avatars={personnelAvatars} max={5} size="sm" label="Authorized personnel"/>}</header>
     <form onSubmit={add} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className="min-w-0 text-xs font-medium text-slate-700">Full Name<input required maxLength={160} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="Full name"/></label><label className="min-w-0 text-xs font-medium text-slate-700">Staff Email<input required type="email" maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="staff@example.com"/></label><button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[var(--terminal-primary)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">{busy?'Working…':'Add & Send Weekly Code'}</button></form>
     <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end"><TagInput value={inviteEmails} onChange={setInviteEmails} label="Batch invites · registrar emails" ariaLabel="Batch registrar email invites" placeholder="Type an email and press Enter" disabled={busy}/><button type="button" disabled={busy||inviteEmails.length===0} onClick={()=>void inviteBatch()} className="min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">{busy?'Inviting…':`Invite ${inviteEmails.length||''} registrars`}</button></div>{inviteEmails.length>0&&<div className="mt-2 flex flex-wrap gap-2">{inviteEmails.map(address=><span key={address} className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2 py-1"><Avatar name={address} size="sm"/><span className="text-[10px] text-slate-600">{address}</span></span>)}</div>}
     {error&&<p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
@@ -330,6 +357,8 @@ export default function OperationsWorkspace({
       </div>
       <p className="mt-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500">CPT Operational Modules: Reserved for upcoming CPT tools</p>
     </section>
+
+    <div className="min-w-0 lg:col-span-2"><ContactSection title="Registrar Desk & Technical Support" description="Send a technical issue to the Terminal feed. Include the affected app and what you were doing when the issue occurred." topics={["App Onboarding", "Email Delivery", "Registrar Access", "Bug Report"]} onSubmit={submitSupportRequest}/></div>
 
     {documentModal && createPortal(documentModal, document.body)}
     <div className="fixed bottom-5 right-5 z-[200] print:hidden"><Toast open={Boolean(workspaceToast)} title={workspaceToast?.message||''} tone={workspaceToast?.tone||'success'} onOpenChange={open=>{if(!open)setWorkspaceToast(null)}}/></div>
