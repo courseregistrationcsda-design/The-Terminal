@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.8.34',
-  summary: 'Fixed profile dropdown menu clicks and restored the top-left Terminal brand emblem.'
+  version: '2.8.35',
+  summary: 'Mounted the Operations Analytics workspace with conversion rates and per-app attribution.'
 };
