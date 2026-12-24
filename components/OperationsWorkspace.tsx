@@ -11,8 +11,34 @@ import { Badge } from '@/components/ui/Badge';
 import { ConfirmMorph } from '@/components/ui/ConfirmMorph';
 import { TagInput } from '@/components/ui/TagInput';
 import { Toast } from '@/components/ui/Toast';
+import { ContactSection, type ContactFormValues } from '@/components/ui/ContactSection';
 
 import { safeDateFormat } from '@/lib/safeDateFormat';
+
+async function submitSupportRequest(values: ContactFormValues) {
+  const response = await fetch('/api/catch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      app_id: 'terminal-support',
+      app_source: 'Registrar Desk & Technical Support',
+      source_email: 'courseregistration.csda@gmail.com',
+      email: values.email,
+      client_name: values.name,
+      status: 'New',
+      raw_payload: {
+        submission_type: 'Terminal Support Request',
+        name: values.name,
+        email: values.email,
+        topic: values.topic,
+        message: values.message,
+      },
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result?.ok !== true) throw new Error(result?.error || 'The support request could not be sent. Please try again.');
+}
+
 const COMPLIANCE_DOCUMENT_CATALOG = [
   { id: 'privacy-notice', number: '01', title: 'Privacy Notice & Consent', authority: 'RA 10173' },
   { id: 'pia-report', number: '02', title: 'Internal PIA Report', authority: 'IRR Rule VI' },
@@ -331,6 +357,8 @@ export default function OperationsWorkspace({
       </div>
       <p className="mt-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500">CPT Operational Modules: Reserved for upcoming CPT tools</p>
     </section>
+
+    <div className="min-w-0 lg:col-span-2"><ContactSection title="Registrar Desk & Technical Support" description="Send a technical issue to the Terminal feed. Include the affected app and what you were doing when the issue occurred." topics={["App Onboarding", "Email Delivery", "Registrar Access", "Bug Report"]} onSubmit={submitSupportRequest}/></div>
 
     {documentModal && createPortal(documentModal, document.body)}
     <div className="fixed bottom-5 right-5 z-[200] print:hidden"><Toast open={Boolean(workspaceToast)} title={workspaceToast?.message||''} tone={workspaceToast?.tone||'success'} onOpenChange={open=>{if(!open)setWorkspaceToast(null)}}/></div>
