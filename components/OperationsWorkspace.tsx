@@ -95,14 +95,14 @@ function ComplianceSectionView({
     <ul className="list-disc space-y-2 pl-5 text-sm leading-7 text-slate-700">{section.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
   </section>;
 
-  if (section.kind === 'callout') return <aside className="compliance-doc-section rounded-xl border border-blue-200 bg-blue-50 p-4">
+  if (section.kind === 'callout') return <aside className="compliance-doc-section rounded-2xl border border-blue-200 bg-blue-50 p-4">
     <h3 className="text-sm font-bold text-slate-900">{section.title}</h3>
     <p className="mt-2 text-sm leading-7 text-slate-700">{section.text}</p>
   </aside>;
 
   if (section.kind === 'table') return <section className="compliance-doc-section">
     {section.title && <h3 className="mb-3 text-sm font-bold text-slate-900">{section.title}</h3>}
-    <div className="compliance-table-scroll -mx-1 max-w-full overflow-x-auto rounded-lg border border-slate-200">
+    <div className="compliance-table-scroll -mx-1 max-w-full overflow-x-auto rounded-2xl border border-slate-200">
       <table className="compliance-doc-table w-full min-w-[560px] table-fixed border-collapse text-left text-xs leading-5 text-slate-700">
         <thead className="bg-slate-100 text-slate-900"><tr>{section.table.headers.map((header, index) => <th key={index} scope="col" className="border-b border-slate-200 px-3 py-2.5 font-bold">{header}</th>)}</tr></thead>
         <tbody>{section.table.rows.map((row, rowIndex) => <tr key={rowIndex} className="align-top even:bg-slate-50">{row.map((cell, cellIndex) => <td key={cellIndex} className="break-words border-b border-slate-200 px-3 py-2.5 last:border-b-0">{cell}</td>)}</tr>)}</tbody>
@@ -110,14 +110,14 @@ function ComplianceSectionView({
     </div>
   </section>;
 
-  if (section.kind === 'checklist') return <section className="compliance-doc-section rounded-xl border border-amber-200 bg-amber-50 p-4">
+  if (section.kind === 'checklist') return <section className="compliance-doc-section rounded-2xl border border-amber-200 bg-amber-50 p-4">
     <h3 className="mb-3 text-sm font-bold text-slate-900">{section.title}</h3>
     <p className="mb-3 text-xs leading-5 text-slate-700">Drill state is held in this browser tab only and is not saved to the submission database.</p>
     <ul className="space-y-3">{section.items.map((item, index) => {
       const key = `${document.id}:${index}`;
       const checked = Boolean(checklistState[key]);
       return <li key={key}>
-        <button type="button" role="checkbox" aria-checked={checked} onClick={() => onToggleChecklistItem(key)} className="flex w-full items-start gap-3 rounded-lg border border-amber-200 bg-white p-3 text-left text-sm leading-6 text-slate-800 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        <button type="button" role="checkbox" aria-checked={checked} onClick={() => onToggleChecklistItem(key)} className="flex w-full items-start gap-3 rounded-[10px] border border-amber-200 bg-white p-3 text-left text-sm leading-6 text-slate-800 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-blue-600">
           <span aria-hidden="true" className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-bold ${checked ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-500 bg-white text-transparent'}`}>{checked ? '✓' : '✓'}</span>
           <span className={checked ? 'text-slate-600 line-through decoration-slate-500' : ''}>{item}</span>
         </button>
@@ -125,7 +125,7 @@ function ComplianceSectionView({
     })}</ul>
   </section>;
 
-  return <section className="compliance-doc-section rounded-xl border border-slate-200 p-4">
+  return <section className="compliance-doc-section rounded-2xl border border-slate-200 p-4">
     <h3 className="mb-3 text-sm font-bold text-slate-900">{section.title}</h3>
     <div className="space-y-3">{section.roles.map((item, index) => <p key={index} className="whitespace-pre-wrap text-sm leading-7 text-slate-700">{item}</p>)}</div>
   </section>;
@@ -143,11 +143,11 @@ function AuthorizedPersonnelManager({notify}:{notify:(message:string,tone:'succe
   async function inviteBatch(){if(busy||inviteEmails.length===0)return;setBusy(true);setError('');let invited=0;const failures:string[]=[];const failedEmails:string[]=[];try{for(const address of inviteEmails){const localPart=address.split('@')[0].replace(/[._+-]+/g,' ').trim();const name=localPart.replace(/\b\w/g,letter=>letter.toUpperCase())||'Registrar';try{const response=await fetch('/api/staff',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fullName:name,email:address})});const result=await response.json().catch(()=>({}));if(!response.ok||result.emailSent===false)throw new Error(result.error||(result.emailSent===false?'Invite email was not sent':'Invite failed'));invited+=1}catch(caught){failures.push(`${address}: ${caught instanceof Error?caught.message:'Invite failed'}`);failedEmails.push(address)}}setInviteEmails(failedEmails);await refresh();const message=failures.length?`${invited} invited; ${failures.length} failed. ${failures.join(' · ')}`:`${invited} registrar${invited===1?'':'s'} invited.`;notify(message,failures.length?'danger':'success');if(failures.length)setError(message)}finally{setBusy(false)}}
   const registrars=rows.filter(row=>row.role!=='Owner');
   const personnelAvatars=rows.map(row=>({name:row.full_name,seed:row.id,status:row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)?'online' as const:'offline' as const}));
-  return <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4"><header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-slate-900">Authorized Personnel · Weekly OTPs</h3><p className="mt-1 text-xs leading-5 text-slate-500">Onboard registrars, send their initial code, rotate weekly codes, or suspend access.</p></div>{personnelAvatars.length>0&&<AvatarGroup avatars={personnelAvatars} max={5} size="sm" label="Authorized personnel"/>}</header>
-    <form onSubmit={add} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className="min-w-0 text-xs font-medium text-slate-700">Full Name<input required maxLength={160} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="Full name"/></label><label className="min-w-0 text-xs font-medium text-slate-700">Staff Email<input required type="email" maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="staff@example.com"/></label><button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[var(--terminal-primary)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">{busy?'Working…':'Add & Send Weekly Code'}</button></form>
-    <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end"><TagInput value={inviteEmails} onChange={setInviteEmails} label="Batch invites · registrar emails" ariaLabel="Batch registrar email invites" placeholder="Type an email and press Enter" disabled={busy}/><button type="button" disabled={busy||inviteEmails.length===0} onClick={()=>void inviteBatch()} className="min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">{busy?'Inviting…':`Invite ${inviteEmails.length||''} registrars`}</button></div>{inviteEmails.length>0&&<div className="mt-2 flex flex-wrap gap-2">{inviteEmails.map(address=><span key={address} className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2 py-1"><Avatar name={address} size="sm"/><span className="text-[10px] text-slate-600">{address}</span></span>)}</div>}
-    {error&&<p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
-    <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">{rows.map(row=><article key={row.id} className="grid min-w-0 gap-2 py-3 md:grid-cols-[minmax(140px,1fr)_minmax(150px,1fr)_auto] md:items-center"><div className="flex min-w-0 items-center gap-2"><Avatar name={row.full_name} size="sm" status={row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)?'online':'offline'}/><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="max-w-full truncate text-sm text-slate-900">{row.full_name}</strong><Badge tone={row.role==='Owner'?'purple':'info'}>{row.role==='Owner'?'Owner · Master Code':'Registrar'}</Badge></div><p className="mt-1 break-all text-xs text-slate-500">{row.email}</p></div></div><div className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={row.is_active?'success':'warning'} live={row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)}>{row.is_active?'Active':'Suspended'}</Badge><span className="text-slate-500">{row.role==='Owner'?'Master Code':row.otp_expires_at?`Code expires ${safeDateFormat(row.otp_expires_at)}`:'No Code Yet'}</span></div>{row.role!=='Owner'&&<div className="flex flex-wrap gap-1.5 md:justify-end"><button type="button" disabled={busy||!row.is_active} onClick={()=>void patch(row,'rotate-otp')} className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">Send New Weekly Code</button><button type="button" disabled={busy} onClick={()=>void patch(row,'toggle-active')} className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">{row.is_active?'Suspend':'Restore'}</button><ConfirmMorph label="Revoke registrar" confirmLabel="Revoke now" confirmMode="press" tone="danger" disabled={busy} onConfirm={async()=>{await remove(row)}}/></div>}</article>)}{busy&&rows.length===0&&<p className="py-3 text-xs text-slate-500">Loading authorized personnel…</p>}{registrars.length===0&&!busy&&<p className="py-3 text-sm text-slate-500">No registrars onboarded yet. Add a staff member above to send their first 7-day access code.</p>}</div>
+  return <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4"><header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-slate-900">Authorized Personnel · Weekly OTPs</h3><p className="mt-1 text-xs leading-5 text-slate-500">Onboard registrars, send their initial code, rotate weekly codes, or suspend access.</p></div>{personnelAvatars.length>0&&<AvatarGroup avatars={personnelAvatars} max={5} size="sm" label="Authorized personnel"/>}</header>
+    <form onSubmit={add} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className="min-w-0 text-xs font-medium text-slate-700">Full Name<input required maxLength={160} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-[10px] border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="Full name"/></label><label className="min-w-0 text-xs font-medium text-slate-700">Staff Email<input required type="email" maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-[10px] border border-slate-300 px-3 text-sm outline-none focus:border-[var(--terminal-primary)] focus:ring-2 focus:ring-blue-100" placeholder="staff@example.com"/></label><button type="submit" disabled={busy} className="min-h-11 rounded-[10px] bg-[var(--terminal-primary)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">{busy?'Working…':'Add & Send Weekly Code'}</button></form>
+    <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end"><TagInput value={inviteEmails} onChange={setInviteEmails} label="Batch invites · registrar emails" ariaLabel="Batch registrar email invites" placeholder="Type an email and press Enter" disabled={busy}/><button type="button" disabled={busy||inviteEmails.length===0} onClick={()=>void inviteBatch()} className="min-h-11 rounded-[10px] border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">{busy?'Inviting…':`Invite ${inviteEmails.length||''} registrars`}</button></div>{inviteEmails.length>0&&<div className="mt-2 flex flex-wrap gap-2">{inviteEmails.map(address=><span key={address} className="inline-flex items-center gap-1.5 rounded-md bg-slate-50 px-2 py-1"><Avatar name={address} size="sm"/><span className="text-[10px] text-slate-600">{address}</span></span>)}</div>}
+    {error&&<p role="alert" className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+    <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">{rows.map(row=><article key={row.id} className="grid min-w-0 gap-2 py-3 md:grid-cols-[minmax(140px,1fr)_minmax(150px,1fr)_auto] md:items-center"><div className="flex min-w-0 items-center gap-2"><Avatar name={row.full_name} size="sm" status={row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)?'online':'offline'}/><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="max-w-full truncate text-sm text-slate-900">{row.full_name}</strong><Badge tone={row.role==='Owner'?'purple':'info'}>{row.role==='Owner'?'Owner · Master Code':'Registrar'}</Badge></div><p className="mt-1 break-all text-xs text-slate-500">{row.email}</p></div></div><div className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={row.is_active?'success':'warning'} live={row.is_active&&Boolean(row.last_login_at&&Date.now()-new Date(row.last_login_at).getTime()<12*60*60*1000)}>{row.is_active?'Active':'Suspended'}</Badge><span className="text-slate-500">{row.role==='Owner'?'Master Code':row.otp_expires_at?`Code expires ${safeDateFormat(row.otp_expires_at)}`:'No Code Yet'}</span></div>{row.role!=='Owner'&&<div className="flex flex-wrap gap-1.5 md:justify-end"><button type="button" disabled={busy||!row.is_active} onClick={()=>void patch(row,'rotate-otp')} className="min-h-11 rounded-[10px] border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">Send New Weekly Code</button><button type="button" disabled={busy} onClick={()=>void patch(row,'toggle-active')} className="min-h-11 rounded-[10px] border border-slate-200 px-2.5 text-xs font-medium text-slate-700 disabled:opacity-40">{row.is_active?'Suspend':'Restore'}</button><ConfirmMorph label="Revoke registrar" confirmLabel="Revoke now" confirmMode="press" tone="danger" disabled={busy} onConfirm={async()=>{await remove(row)}}/></div>}</article>)}{busy&&rows.length===0&&<p className="py-3 text-xs text-slate-500">Loading authorized personnel…</p>}{registrars.length===0&&!busy&&<p className="py-3 text-sm text-slate-500">No registrars onboarded yet. Add a staff member above to send their first 7-day access code.</p>}</div>
   </section>;
 }
 
@@ -296,12 +296,12 @@ export default function OperationsWorkspace({
       <header className="compliance-print-hide flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white p-4 sm:px-6">
         <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-widest text-blue-900">CSDA Governance Ledger · Document {selectedDocument?.number || '—'}</p><h2 id="compliance-document-title" className="mt-1 text-base font-bold leading-6 text-slate-900">{selectedDocument?.shortTitle || 'Loading compliance document…'}</h2></div>
         <div className="flex flex-wrap items-center gap-2">
-          {selectedDocument && <><button type="button" onClick={copyDocument} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Copy full text</button><button type="button" onClick={() => window.print()} className="min-h-10 rounded-lg bg-blue-800 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Print / Save PDF</button></>}
-          <button type="button" onClick={closeDocument} aria-label="Close document" className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Close <span aria-hidden="true">×</span></button>
+          {selectedDocument && <><button type="button" onClick={copyDocument} className="min-h-10 rounded-[10px] border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Copy full text</button><button type="button" onClick={() => window.print()} className="min-h-10 rounded-[10px] bg-blue-800 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Print / Save PDF</button></>}
+          <button type="button" onClick={closeDocument} aria-label="Close document" className="min-h-10 rounded-[10px] border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700">Close <span aria-hidden="true">×</span></button>
         </div>
       </header>
       {copyStatus && <p role="status" className="compliance-print-hide border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-800 sm:px-6">{copyStatus}</p>}
-      {documentLoadError ? <p role="alert" className="m-6 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{documentLoadError}</p> : selectedDocument ? <div className="compliance-doc-scroll min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
+      {documentLoadError ? <p role="alert" className="m-6 rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{documentLoadError}</p> : selectedDocument ? <div className="compliance-doc-scroll min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
         <article className="compliance-print-sheet mx-auto max-w-4xl text-slate-900">
           <header className="border-b-2 border-slate-900 pb-5">
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-700">CORDILLERA SCHOOL OF DIGITAL ARTS · BAGUIO CITY, PHILIPPINES</p>
@@ -310,7 +310,7 @@ export default function OperationsWorkspace({
             <p className="mt-3 text-sm font-semibold leading-6 text-slate-800">{selectedDocument.subtitle}</p>
             <p className="mt-2 text-sm leading-6 text-slate-700">{selectedDocument.authority}</p>
             <p className="mt-3 text-xs font-medium text-slate-700">{selectedDocument.version} · Updated {selectedDocument.updated}</p>
-            <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800">{selectedDocument.summary}</p>
+            <p className="mt-4 rounded-md bg-slate-100 p-3 text-sm leading-6 text-slate-800">{selectedDocument.summary}</p>
           </header>
           <div className="compliance-document-body mt-6 space-y-6">
             {selectedDocument.sections.map((section, index) => <ComplianceSectionView key={`${selectedDocument.id}-${index}`} document={selectedDocument} section={section} checklistState={checklistState} onToggleChecklistItem={toggleChecklistItem} />)}
@@ -322,7 +322,7 @@ export default function OperationsWorkspace({
   </div> : null;
 
   return <><div className="mb-4 min-w-0"><InteractiveUserGuide/></div><div ref={workspaceRef} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
       <header className="border-b border-slate-100 pb-3">
         <h2 className="text-sm font-semibold text-slate-900">Philippine DPA (RA 10173) Disclosures</h2>
         <p className="mt-1 text-xs text-slate-600">Official compliance records for Cordillera School of Digital Arts, Inc.</p>
@@ -332,15 +332,15 @@ export default function OperationsWorkspace({
           <span className="text-[10px] font-semibold tabular-nums text-slate-400">{item.number}</span>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="truncate text-xs font-medium text-slate-800">{item.title}</span>
-            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-medium text-slate-600">{item.authority}</span>
+            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[9px] font-medium text-slate-600">{item.authority}</span>
           </div>
-          <button type="button" onClick={event => void openDocument(item.id, event.currentTarget)} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Open</button>
+          <button type="button" onClick={event => void openDocument(item.id, event.currentTarget)} className="rounded-[10px] bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2">Open</button>
         </div>)}
       </div>
       <p className="mt-2 text-[10px] leading-4 text-slate-500">Authorized access · Full-document copy and print / Save as PDF</p>
     </section>
 
-    <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-slate-900">Backup &amp; Security Architecture</h2>
       {isOwner && <AuthorizedPersonnelManager notify={notifyWorkspace}/>}
       <ActionButton label={isRequestingBackup?'Sending backup link…':'Request verified backup link'} pendingLabel="Sending link…" successLabel="Backup requested" disabled={isRequestingBackup} onAction={async()=>{await onRequestBackup();notifyWorkspace('Verified backup link sent.');}} onActionError={error=>notifyWorkspace(error instanceof Error?error.message:'Backup request failed.','danger')} className="operations-action mt-3" style={{backgroundColor:'var(--terminal-primary, var(--brand-primary))',borderColor:'var(--terminal-primary, var(--brand-primary))'}}/>
@@ -352,7 +352,7 @@ export default function OperationsWorkspace({
       <div className="divide-y divide-slate-100">
         {entryPoints.map(([name,endpoint]) => <div key={name} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2"><strong className="text-xs font-medium text-slate-800">{name}</strong><span className="truncate text-[10px] text-slate-500">{endpoint}</span></div>
-          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800">Active</span>
+          <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800">Active</span>
         </div>)}
       </div>
       <p className="mt-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500">CPT Operational Modules: Reserved for upcoming CPT tools</p>

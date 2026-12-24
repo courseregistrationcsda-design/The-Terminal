@@ -14,7 +14,7 @@ type ActionButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children
 type ActionPhase = 'idle' | 'pending' | 'success' | 'error';
 
 const actionButtonStyles = `
-.action-button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:10px 16px;border:1px solid #1d4ed8;border-radius:9px;background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:650;line-height:1.25;cursor:pointer;transition:background-color .16s ease,border-color .16s ease,transform .16s ease,box-shadow .16s ease}
+.action-button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:10px 16px;border:1px solid #1d4ed8;border-radius:10px;background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:650;line-height:1.25;cursor:pointer;transition:background-color .16s ease,border-color .16s ease,transform .16s ease,box-shadow .16s ease}
 .action-button:hover:not(:disabled){border-color:#1e40af;background:#1d4ed8}
 .action-button:active:not(:disabled){transform:translateY(1px)}
 .action-button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
