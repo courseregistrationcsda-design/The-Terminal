@@ -1,6 +1,6 @@
 # The Terminal — Project Specification & Living Architecture
 
-_Last reviewed: 2026-12-18 · Current release: 2.9.2; 2.9.3 pending merge_
+_Last reviewed: 2026-12-18 · Current release: 2.9.3_
 
 ## Product
 
@@ -64,7 +64,7 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
-| 2.9.3 | Pending | Social Media Post multi-slide carousel studio with dual-ratio WebP export and inquiry tracking. | Implementation and local build verified; PR pending. No schema changes. |
+| 2.9.3 | `af5b03b2a6aeffc56b9c18e8418105f37d6b5ee4` | Social Media Post multi-slide carousel studio with dual-ratio WebP export and inquiry tracking. | PR #109 merged; Vercel production deployment auto-triggered for this commit. No schema changes. |
 | 2.8.23 | Pending | Personalized one-tap plain-text registrar replies, Philippine mobile copy/call/Viber actions, and optional next-New auto-advance triage. | Local build and responsive source audit verified at 375px, 768px, and 1280px; new actions use 44px minimum hit areas. No schema or API changes; local only. |
 | 2.8.22 | Pending | 12-hour workday session, one-tap privacy curtain, persistent Web Push intake alerts. | Local build verified; apply the push-subscription migrations and configure VAPID environment variables before deployment. |
 | 2.8.21 | Pending | Server-verified staff audit trail for submission status changes, Registrar Notes, and sent replies. | Local implementation pending build verification; migration must be applied before production deployment. |
@@ -84,7 +84,7 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 
 - Added an independent Social Media Post mode beside the unchanged Social Media Catcher. Portrait 4:5 supports two to four slides; Landscape 3:2 locks the carousel to three. Client-side canvas conversion creates exact-size quality-0.86 WebP files and provides a cover-fit safe-zone preview and branded CTA slide.
 - Each published inquiry link includes the CTA slide, slide total, and ratio. `/c/[slug]` clamps these query values, adds the slide badge, and emits a 1200 × 630 carousel OpenGraph image. The public inquiry pipeline prefixes the same slide attribution to notes before forwarding through the existing `/api/catch` handler and retains the `NODE_ENV === 'test'` isolation gate.
-- Added a Social Media Post walkthrough to the Interactive Staff & Owner Guide. No database schema changes or new dependencies. Main merge commit and production deployment are pending.
+- Added a Social Media Post walkthrough to the Interactive Staff & Owner Guide. No database schema changes or new dependencies. Merged to main in `af5b03b2a6aeffc56b9c18e8418105f37d6b5ee4`; the Vercel production deployment was automatically triggered.
 
 ### 2.8.23 Registrar triage
 
