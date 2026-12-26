@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import type { CarouselRatio } from '@/lib/socialPostCarousel';
 
 type FormState = 'Idle' | 'Submitting' | 'Success_MessengerHandoff' | 'Success_Standard' | 'ValidationError' | 'NetworkError';
 type PreferredReplyChannel = 'Messenger' | 'Call / SMS' | 'WhatsApp / Viber' | 'Email';
@@ -24,7 +25,7 @@ function cleanSocialSource(value: string) {
   return value.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-export default function InquiryForm({ program, channels: initialChannels }: { program: string; channels: string }) {
+export default function InquiryForm({ program, channels: initialChannels, carousel }: { program: string; channels: string; carousel?: { slide: number; total: number; ratio: CarouselRatio } }) {
   const [state, setState] = useState<FormState>('Idle');
   const [message, setMessage] = useState('');
   const [channel, setChannel] = useState(initialChannels || 'facebook');
@@ -102,6 +103,7 @@ export default function InquiryForm({ program, channels: initialChannels }: { pr
           preferredChannel,
           channelDetail: preferredChannel === 'Messenger' ? cleanHandle : preferredChannel === 'Email' ? email : phone,
           socialSource,
+          ...(carousel ? { slide: carousel.slide, total: carousel.total, ratio: carousel.ratio } : {}),
         }),
       });
       const result = await response.json().catch(() => ({}));

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { Metadata } from 'next';
 import InquiryForm from './InquiryForm';
+import { sanitizeCarouselAttribution } from '@/lib/socialPostCarousel';
 
 const DEFAULT_TITLE = 'Quick Inquiry | CSDA Baguio';
 const DEFAULT_DESCRIPTION = 'Ask about courses and programs at Cordillera School of Digital Arts in Baguio.';
@@ -62,10 +63,11 @@ function publicBaseUrl() {
 
 export async function generateMetadata({ params, searchParams }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[] }>;
+  searchParams: Promise<{ img?: string | string[]; poster?: string | string[]; title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[]; slide?: string | string[]; total?: string | string[]; ratio?: string | string[] }>;
 }): Promise<Metadata> {
   const { slug } = await params;
   const query = await searchParams;
+  const attribution = query.slide === undefined ? null : sanitizeCarouselAttribution(Array.isArray(query.slide) ? query.slide[0] : query.slide, Array.isArray(query.total) ? query.total[0] : query.total, Array.isArray(query.ratio) ? query.ratio[0] : query.ratio);
   const app = await getApp(slug);
   const customTitle = sanitizePlainText(query.title, 90);
   const customDescription = sanitizePlainText(query.desc, 160);
@@ -76,6 +78,11 @@ export async function generateMetadata({ params, searchParams }: {
   const path = `/c/${encodeURIComponent(slug)}`;
   const cardParams = new URLSearchParams();
   const channels = normalizeChannels(query.channels, query.channel);
+  if (attribution) {
+    cardParams.set('slide', String(attribution.slide));
+    cardParams.set('total', String(attribution.total));
+    cardParams.set('ratio', attribution.ratio);
+  }
   if (channels.length > 1) cardParams.set('channels', channels.join(','));
   else if (channels.length === 1) cardParams.set('channel', channels[0]);
   if (signedCopy) {
@@ -85,8 +92,10 @@ export async function generateMetadata({ params, searchParams }: {
   }
   const requestedImage = query.poster ?? query.img;
   const imageParam = Array.isArray(requestedImage) ? requestedImage[0] : requestedImage;
-  let image = `${base}${DEFAULT_IMAGE}`;
-  if (imageParam) {
+  let image = attribution
+    ? `${base}${path}/carousel-og?${new URLSearchParams({ slide: String(attribution.slide), total: String(attribution.total), ratio: attribution.ratio }).toString()}`
+    : `${base}${DEFAULT_IMAGE}`;
+  if (imageParam && !attribution) {
     try {
       const requestedImage = new URL(imageParam);
       if (requestedImage.protocol === 'https:') {
@@ -112,8 +121,9 @@ export async function generateMetadata({ params, searchParams }: {
   };
 }
 
-export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[] }> }) {
+export default async function InquiryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ title?: string | string[]; desc?: string | string[]; channel?: string | string[]; channels?: string | string[]; sig?: string | string[]; slide?: string | string[]; total?: string | string[]; ratio?: string | string[] }> }) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
+  const attribution = query.slide === undefined ? null : sanitizeCarouselAttribution(Array.isArray(query.slide) ? query.slide[0] : query.slide, Array.isArray(query.total) ? query.total[0] : query.total, Array.isArray(query.ratio) ? query.ratio[0] : query.ratio);
   const app = await getApp(slug);
   const customTitle = sanitizePlainText(query.title, 90);
   const customDescription = sanitizePlainText(query.desc, 160);
@@ -127,9 +137,9 @@ export default async function InquiryPage({ params, searchParams }: { params: Pr
         <header className="mb-6 text-center sm:mb-8">
           <p className="text-sm font-bold tracking-wide text-[#0F5C6E]">CORDILLERA SCHOOL OF DIGITAL ARTS</p>
           <h1 className="mt-3 text-3xl font-bold leading-tight text-[#0D2B3E] sm:text-4xl">{title}</h1>
-          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-md bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}
+          <p className="mx-auto mt-3 max-w-xl break-words text-base leading-7 text-[#475569]">{description}</p>{channels.length > 0 && <div className="mx-auto mt-3 flex flex-wrap justify-center gap-2">{channels.map(channel => <span key={channel} className="rounded-md bg-[#CCFBF1] px-3 py-1 text-xs font-bold capitalize text-[#115E59]">{channel}</span>)}</div>}{attribution && <div className="mx-auto mt-3 flex justify-center"><span className="rounded-md bg-[#0F5C6E] px-3 py-1 text-xs font-bold text-white">Slide {attribution.slide} of {attribution.total}</span></div>}
         </header>
-        <InquiryForm program={slug} channels={channels.join(',')} />
+        <InquiryForm program={slug} channels={channels.join(',')} carousel={attribution || undefined} />
         <footer className="mt-8 text-center text-sm font-medium text-[#475569]">Crafted by CSDA Baguio</footer>
       </div>
     </main>

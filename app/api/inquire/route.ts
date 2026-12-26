@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { sanitizeCarouselAttribution } from '@/lib/socialPostCarousel';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PREFERRED_REPLY_CHANNELS = ['Messenger', 'Call / SMS', 'WhatsApp / Viber', 'Email'] as const;
@@ -44,6 +45,7 @@ export async function POST(request: NextRequest) {
   const rawChannelDetail = typeof body.channelDetail === 'string' ? body.channelDetail : '';
   const channelDetail = rawChannelDetail.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
   const socialSource = (typeof body.socialSource === 'string' ? body.socialSource : 'Direct').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Direct';
+  const carousel = body.slide === undefined ? null : sanitizeCarouselAttribution(body.slide, body.total, body.ratio);
   const cleanQuestion = question.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
 
   if (!fullName || fullName.length > 160) return NextResponse.json({ error: 'Enter your full name.' }, { status: 400 });
@@ -56,7 +58,8 @@ export async function POST(request: NextRequest) {
 
   const channelLabel = preferredChannel === 'Messenger' ? 'Facebook Name or m.me/username' : preferredChannel === 'Email' ? 'Email Address' : 'Mobile Number';
   const cleanChannelDetail = channelDetail || (preferredChannel === 'Messenger' ? 'Messenger handoff' : preferredChannel === 'Email' ? email : phone);
-  const notes = `[QUICK INQUIRY • ${socialSource}] • Preferred Reply: ${preferredChannel} • ${channelLabel}: ${cleanChannelDetail} — Question: ${cleanQuestion}`;
+  const slidePrefix = carousel ? `[SLIDE ${carousel.slide} OF ${carousel.total}] ` : '';
+  const notes = `${slidePrefix}[QUICK INQUIRY • ${socialSource}] • Preferred Reply: ${preferredChannel} • ${channelLabel}: ${cleanChannelDetail} — Question: ${cleanQuestion}`;
   const suppliedReference = typeof body.reference === 'string' ? body.reference.trim().toUpperCase() : '';
   const reference = /^CSDA-2027-[A-F0-9]{8}$/.test(suppliedReference) ? suppliedReference : referenceId();
   if (process.env.NODE_ENV === 'test') {
