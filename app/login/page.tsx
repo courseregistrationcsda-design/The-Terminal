@@ -10,6 +10,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
+  const [showAccessCode, setShowAccessCode] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const codeRef = useRef('');
 
@@ -23,11 +24,13 @@ export default function LoginPage() {
     updateCode('');
     setError('');
     setIsVerified(false);
+    setShowAccessCode(false);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) return;
+    setShowAccessCode(false);
     setIsSubmitting(true);
     setError('');
     setIsVerified(false);
@@ -80,6 +83,8 @@ export default function LoginPage() {
           separator
           autoFocus
           numeric
+          masked={!showAccessCode}
+          onToggleMask={() => setShowAccessCode(previous => !previous)}
           value={code}
           onChange={updateCode}
           onComplete={completedCode => {

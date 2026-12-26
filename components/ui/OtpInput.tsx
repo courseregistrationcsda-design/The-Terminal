@@ -9,6 +9,8 @@ export type OtpInputProps = {
   length?: number;
   separator?: boolean | number;
   numeric?: boolean;
+  masked?: boolean;
+  onToggleMask?: () => void;
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
@@ -65,6 +67,8 @@ export function OtpInput({
   length = 6,
   separator = false,
   numeric = true,
+  masked = false,
+  onToggleMask,
   value,
   defaultValue = '',
   onChange,
@@ -199,13 +203,20 @@ export function OtpInput({
 
   return <div className={rootClass} data-status={status} aria-disabled={isDisabled}>
     <style href="ui-otp-input" precedence="default">{otpStyles}</style>
-    <label className="otp-label" htmlFor={inputId}>{label}</label>
+    <div className="flex items-center justify-between gap-3">
+      <label className="otp-label" htmlFor={inputId} style={onToggleMask ? { marginBottom: 0 } : undefined}>{label}</label>
+      {onToggleMask && <button type="button" onClick={onToggleMask} aria-pressed={!masked} className="text-xs font-medium text-slate-500 hover:text-slate-800">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="mr-1 inline h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          {masked ? <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></> : <><path d="m3 3 18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10.2 10.2 0 0 0 4.2-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></>}
+        </svg>{masked ? 'Show' : 'Hide'}
+      </button>}
+    </div>
     <div className="otp-shell">
       <input
         ref={inputRef}
         id={inputId}
         className="otp-input-overlay"
-        type="text"
+        type={masked ? 'password' : 'text'}
         value={currentValue}
         onChange={handleChange}
         onSelect={event => updateCaret(event.currentTarget)}
@@ -232,7 +243,7 @@ export function OtpInput({
         {Array.from({ length: safeLength }, (_, index) => <Fragment key={index}>
           {showSeparator && index === splitAfter && <span className="otp-separator" />}
           <span className="otp-cell" data-active={!isDisabled && caret === index}>
-            {currentValue[index] || ''}
+            {currentValue[index] ? (masked ? '•' : currentValue[index]) : ''}
           </span>
         </Fragment>)}
       </div>
