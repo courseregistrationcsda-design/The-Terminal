@@ -1,5 +1,5 @@
 @tailwind base;@tailwind components;@tailwind utilities;
-:root{color-scheme:light;--terminal-primary:#B55923;--terminal-hover:#5A332F;--terminal-secondary:#2B5867;--terminal-structure:#12303C;--terminal-ink:#06090E;--terminal-muted:#322124;--terminal-border:rgba(50,33,36,0.14);--brand-primary:#B55923;--brand-secondary:#12303C;--brand-contrast-text:#FFFFFF;--terminal-action-text:#FFFFFF;--terminal-highlight-text:#FFFFFF}*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#06090E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}.scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:10px}
+:root{color-scheme:light;--terminal-primary:#B55923;--terminal-hover:#5A332F;--terminal-secondary:#0F5C6E;--terminal-structure:#0D2B3E;--terminal-ink:#06090E;--terminal-muted:#322124;--terminal-border:rgba(50,33,36,0.14);--terminal-surface:#F5F5F7;--terminal-danger:#B42318;--brand-primary:#B55923;--brand-secondary:#0D2B3E;--brand-contrast-text:#FFFFFF;--terminal-action-text:#FFFFFF;--terminal-highlight-text:#FFFFFF}*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#06090E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}.scrollbar::-webkit-scrollbar{width:6px}.scrollbar::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:10px}
 
 /* ========================================================================
    THE TERMINAL — TACTILE PRESSED-DOWN, RIPPLE (+15%) & SELECTED HIGHLIGHTS
@@ -97,9 +97,9 @@
   .tactile-pill.is-selected,
   .tactile-pill[aria-pressed="true"],
   .tactile-btn.is-selected {
-    background-color: #12303C !important;
+    background-color: var(--terminal-structure, #0D2B3E) !important;
     color: #FFFFFF !important;
-    border-color: #12303C !important;
+    border-color: var(--terminal-structure, #0D2B3E) !important;
     box-shadow:
       0 4px 10px -1px rgba(0, 0, 0, 0.22),
       0 2px 0 rgba(0, 0, 0, 0.16) !important;
@@ -117,9 +117,9 @@
 
   .tactile-check.is-selected,
   .tactile-check[aria-checked="true"] {
-    background-color: #12303C !important;
+    background-color: var(--terminal-structure, #0D2B3E) !important;
     color: #FFFFFF !important;
-    border-color: #12303C !important;
+    border-color: var(--terminal-structure, #0D2B3E) !important;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18) !important;
   }
 
@@ -938,4 +938,70 @@
 .brand-workspace .social-theme-surface [class*="focus:ring-[#0F766E]"]:focus {
   border-color: var(--terminal-secondary, #2B5867) !important;
   outline-color: var(--terminal-secondary, #2B5867) !important;
+}
+
+/* Shared action-button contract. Primary Operations section tabs keep their own
+   transparent surface and ResizeObserver-driven teal underline. */
+button:not(.operations-tab) {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  transition: transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:not(.operations-tab):hover:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]) {
+    transform: translateY(-2px) scale(1.01);
+  }
+}
+
+button:not(.operations-tab):active:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]) {
+  transform: scale(0.98);
+}
+
+button:not(.operations-tab):focus-visible {
+  outline: 2px solid #0F5C6E;
+  outline-offset: 2px;
+}
+
+button:not(.operations-tab):disabled,
+button:not(.operations-tab)[aria-disabled="true"],
+button:not(.operations-tab)[aria-busy="true"] {
+  transform: none;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(.operations-tab),
+  button:not(.operations-tab):hover,
+  button:not(.operations-tab):active {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+/* Button color utilities use semantic palette roles rather than legacy blues. */
+button[class~="bg-[#12303C]"],
+button[class~="bg-[#0D2B3E]"],
+button[class~="bg-blue-800"],
+button[class~="bg-blue-900"],
+button[class~="bg-slate-900"] {
+  background-color: var(--terminal-structure, #0D2B3E) !important;
+  border-color: var(--terminal-structure, #0D2B3E) !important;
+  color: #FFFFFF !important;
+}
+
+button[class~="bg-[#0F5C6E]"] {
+  background-color: var(--terminal-secondary, #0F5C6E) !important;
+  border-color: var(--terminal-secondary, #0F5C6E) !important;
+  color: #FFFFFF !important;
+}
+
+button[class~="bg-rose-700"],
+button[class~="bg-red-700"],
+button[class~="bg-red-800"] {
+  background-color: var(--terminal-danger, #B42318) !important;
+  border-color: var(--terminal-danger, #B42318) !important;
+  color: #FFFFFF !important;
 }
