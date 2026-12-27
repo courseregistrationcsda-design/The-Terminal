@@ -14,11 +14,11 @@ type ActionButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children
 type ActionPhase = 'idle' | 'pending' | 'success' | 'error';
 
 const actionButtonStyles = `
-.action-button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:10px 16px;border:1px solid #1d4ed8;border-radius:10px;background:#2563eb;color:#fff;font-family:inherit;font-size:13px;font-weight:650;line-height:1.25;cursor:pointer;transition:background-color .16s ease,border-color .16s ease,transform .16s ease,box-shadow .16s ease}
-.action-button:hover:not(:disabled){border-color:#1e40af;background:#1d4ed8}
-.action-button:active:not(:disabled){transform:translateY(1px)}
-.action-button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
-.action-button:disabled{opacity:.62;cursor:not-allowed}
+.action-button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:10px 16px;border:1px solid var(--terminal-primary,#B55923);border-radius:10px;background:var(--terminal-primary,#B55923);color:#fff;font-family:inherit;font-size:13px;font-weight:650;line-height:1.25;cursor:pointer;transition:background-color 180ms ease,border-color 180ms ease,transform 180ms ease,box-shadow 180ms ease}
+.action-button:hover:not(:disabled){border-color:var(--terminal-hover,#5A332F);background:var(--terminal-hover,#5A332F);transform:translateY(-2px) scale(1.01)}
+.action-button:active:not(:disabled){transform:scale(.98)}
+.action-button:focus-visible{outline:2px solid #0F5C6E;outline-offset:2px}
+.action-button:disabled,.action-button[aria-busy="true"]{opacity:.62;cursor:not-allowed;transform:none}
 .action-button-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 18px;width:18px;height:18px}
 .action-button-icon svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .action-button-spinner{animation:action-button-spin .8s linear infinite}
@@ -27,7 +27,7 @@ const actionButtonStyles = `
 @keyframes action-button-spin{to{transform:rotate(360deg)}}
 @keyframes action-button-check-in{to{transform:scale(1);opacity:1}}
 @media(pointer:coarse){.action-button{min-height:48px;padding-inline:18px}}
-@media(prefers-reduced-motion:reduce){.action-button{transition:none}.action-button-spinner,.action-button-check{animation:none;transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.action-button{transition:none;transform:none}.action-button:hover:not(:disabled),.action-button:active:not(:disabled){transform:none}.action-button-spinner,.action-button-check{animation:none;transform:none;opacity:1}}
 `;
 
 export function ActionButton({ label, onAction, pendingLabel = 'Saving', successLabel = 'Saved', resetAfterMs = 2400, onActionError, className = '', disabled = false, type = 'button', ...buttonProps }: ActionButtonProps) {
