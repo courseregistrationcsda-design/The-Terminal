@@ -27,7 +27,7 @@ create policy social_posts_service_role_access on public.social_posts
   using (true)
   with check (true);
 
-revoke all on table public.social_posts from public, anon, authenticated;
+revoke all on table public.social_posts from public, anon, authenticated, service_role;
 grant select, insert, update, delete on table public.social_posts to service_role;
 
 notify pgrst, 'reload schema';
