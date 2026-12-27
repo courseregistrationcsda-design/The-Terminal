@@ -1,4 +1,4 @@
 export const APP_RELEASE = {
-  version: '2.9.6',
-  summary: 'Unify animated button press/hover physics and Tier-2 geometry across all views'
+  version: '2.9.7',
+  summary: 'Refine Social Media Post Studio into a balanced 50/50 two-column layout'
 };
