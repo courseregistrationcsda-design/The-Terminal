@@ -64,7 +64,7 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
-| 2.9.5 | Pending | Clean CTA artwork mode, Asia/Manila repost calendar, Created Archive, and phone-calendar `.ics` export. | Implementation pending PR merge; includes `public.social_posts` migration and `/api/social-posts`. |
+| 2.9.5 | `3e33af04c6d7905df589d02a402bce88610296de` | Clean CTA artwork mode, Asia/Manila repost calendar, Created Archive, and phone-calendar `.ics` export. | PR #112 merged; Vercel production READY/PROMOTED; Supabase schema and least-privilege service-role CRUD grants verified. |
 | 2.9.4 | `7ca9957533febefb36ac5845b286db6733920fe4` | Idempotent `/api/catch` slide attribution and resilient `/api/inquire` upstream URL fallback. | PR #111 merged; production deployment READY / PROMOTED. |
 | 2.9.3 | `af5b03b2a6aeffc56b9c18e8418105f37d6b5ee4` | Social Media Post multi-slide carousel studio with dual-ratio WebP export and inquiry tracking. | PR #109 merged; Vercel production deployment auto-triggered for this commit. No schema changes. |
 | 2.8.23 | Pending | Personalized one-tap plain-text registrar replies, Philippine mobile copy/call/Viber actions, and optional next-New auto-advance triage. | Local build and responsive source audit verified at 375px, 768px, and 1280px; new actions use 44px minimum hit areas. No schema or API changes; local only. |
@@ -92,7 +92,7 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 
 - CTA artwork uploaded to the CTA slot is exported cleanly, without overlay text. The alternate standalone CSDA card includes the selected enrolled app, headline, Tap to Inquire button, and destination URL. The studio now includes Studio, Repost Calendar, and Created Archive sub-views.
 - Added Asia/Manila month/list scheduling, due-today/status badges, mark-posted and clone-for-repost actions, `.ics` downloads with `TZID=Asia/Manila`, saved caption/layout reloads, and local-storage fallback. Archive cover data URLs are compressed WebP images capped at 120 KB.
-- Added `public.social_posts` via `supabase/migrations/20261227000000_social_posts.sql` and CRUD through `/api/social-posts`. The migration enables RLS, revokes table access from `PUBLIC`, `anon`, and `authenticated`, grants SELECT/INSERT/UPDATE/DELETE only to the server-side `service_role`, applies a service-role-only policy, and reloads the PostgREST schema. No existing submission or registered-app schema was changed; no new dependencies.
+- Added `public.social_posts` via `supabase/migrations/20261227000000_social_posts.sql` and CRUD through `/api/social-posts`. The migration enables RLS, revokes table access from `PUBLIC`, `anon`, `authenticated`, and inherited `service_role` grants before granting only SELECT/INSERT/UPDATE/DELETE to the server-side `service_role`, applies a service-role-only policy, and reloads the PostgREST schema. Follow-up `20261228000000_social_posts_privileges.sql` corrects the already-applied table privileges. No existing submission or registered-app schema was changed; no new dependencies.
 
 ### 2.8.23 Registrar triage
 
