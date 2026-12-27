@@ -7,6 +7,23 @@ const PREFERRED_REPLY_CHANNELS = ['Messenger', 'Call / SMS', 'WhatsApp / Viber',
 const inquiryRateWindowMs = 10 * 60 * 1000;
 const inquiryRateLimit = 5;
 const inquiryRateBuckets = new Map<string, number[]>();
+const DEFAULT_INQUIRY_APP_ID = 'social-inquiries';
+const DEFAULT_CATCH_URL = 'https://theterminal-lake.vercel.app';
+
+function catchEndpoint() {
+  const configured = (process.env.TERMINAL_CATCH_URL || '').trim().replace(/^["']|["']$/g, '').trim();
+  try {
+    const parsed = new URL(configured || DEFAULT_CATCH_URL);
+    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost') throw new Error('Unsupported catch URL protocol');
+    parsed.search = '';
+    parsed.hash = '';
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    parsed.pathname = pathname.endsWith('/api/catch') ? pathname : `${pathname}/api/catch`;
+    return parsed.toString().replace(/\/$/, '');
+  } catch {
+    return `${DEFAULT_CATCH_URL}/api/catch`;
+  }
+}
 
 function referenceId() {
   const bytes = crypto.getRandomValues(new Uint8Array(4));
@@ -69,22 +86,18 @@ export async function POST(request: NextRequest) {
   let targetAppId = '';
   if (program) {
     const { data: targetApp, error } = await supabase.from('registered_apps').select('app_id').eq('app_id', program.toLowerCase()).eq('is_active', true).maybeSingle();
-    if (error) return NextResponse.json({ error: 'Unable to verify the target app.' }, { status: 503 });
-    if (!targetApp) return NextResponse.json({ error: 'The target app is not active.' }, { status: 400 });
-    targetAppId = targetApp.app_id;
+    if (error) targetAppId = program.toLowerCase();
+    else if (!targetApp) return NextResponse.json({ error: 'The target app is not active.' }, { status: 400 });
+    else targetAppId = targetApp.app_id;
   } else {
-    const { data: fallbackApps, error } = await supabase.from('registered_apps').select('app_id').in('app_id', ['social-inquiries', 'csda-links']).eq('is_active', true);
-    if (error) return NextResponse.json({ error: 'Unable to verify the target app.' }, { status: 503 });
-    targetAppId = fallbackApps?.find(app => app.app_id === 'social-inquiries')?.app_id || fallbackApps?.find(app => app.app_id === 'csda-links')?.app_id || '';
-    if (!targetAppId) return NextResponse.json({ error: 'No active default inquiry app is available.' }, { status: 503 });
+    const { data: fallbackApps, error } = await supabase.from('registered_apps').select('app_id').in('app_id', [DEFAULT_INQUIRY_APP_ID, 'csda-links']).eq('is_active', true);
+    targetAppId = error
+      ? DEFAULT_INQUIRY_APP_ID
+      : fallbackApps?.find(app => app.app_id === DEFAULT_INQUIRY_APP_ID)?.app_id || fallbackApps?.find(app => app.app_id === 'csda-links')?.app_id || DEFAULT_INQUIRY_APP_ID;
   }
 
-  const deploymentHost = process.env.VERCEL_URL || process.env.NEXT_PUBLIC_SITE_URL;
-  const baseUrl = deploymentHost
-    ? `${deploymentHost.startsWith('http') ? deploymentHost : `https://${deploymentHost}`}`.replace(/\/$/, '')
-    : new URL(request.url).origin;
   try {
-    const response = await fetch(`${baseUrl}/api/catch`, {
+    const response = await fetch(catchEndpoint(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -105,6 +118,7 @@ export async function POST(request: NextRequest) {
         preferred_reply_channel: preferredChannel,
         channel_detail: cleanChannelDetail,
         social_source: socialSource,
+        ...(carousel ? { slide: carousel.slide, total: carousel.total, ratio: carousel.ratio } : {}),
         notes,
         status: 'New',
       }),
