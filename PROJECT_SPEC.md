@@ -1,6 +1,6 @@
 # The Terminal — Project Specification & Living Architecture
 
-_Last reviewed: 2026-12-18 · Current release: 2.9.3_
+_Last reviewed: 2026-12-18 · Current release: 2.9.5 pending merge_
 
 ## Product
 
@@ -64,6 +64,8 @@ Keep existing route names, Supabase table contracts, webhook behavior, and email
 
 | Version | Main merge commit | Summary | Status |
 |---|---|---|---|
+| 2.9.5 | Pending | Clean CTA artwork mode, Asia/Manila repost calendar, Created Archive, and phone-calendar `.ics` export. | Implementation pending PR merge; includes `public.social_posts` migration and `/api/social-posts`. |
+| 2.9.4 | `7ca9957533febefb36ac5845b286db6733920fe4` | Idempotent `/api/catch` slide attribution and resilient `/api/inquire` upstream URL fallback. | PR #111 merged; production deployment READY / PROMOTED. |
 | 2.9.3 | `af5b03b2a6aeffc56b9c18e8418105f37d6b5ee4` | Social Media Post multi-slide carousel studio with dual-ratio WebP export and inquiry tracking. | PR #109 merged; Vercel production deployment auto-triggered for this commit. No schema changes. |
 | 2.8.23 | Pending | Personalized one-tap plain-text registrar replies, Philippine mobile copy/call/Viber actions, and optional next-New auto-advance triage. | Local build and responsive source audit verified at 375px, 768px, and 1280px; new actions use 44px minimum hit areas. No schema or API changes; local only. |
 | 2.8.22 | Pending | 12-hour workday session, one-tap privacy curtain, persistent Web Push intake alerts. | Local build verified; apply the push-subscription migrations and configure VAPID environment variables before deployment. |
@@ -85,6 +87,12 @@ The 2.8.19 hardening patch adds no database schema changes. The login route now 
 - Added an independent Social Media Post mode beside the unchanged Social Media Catcher. Portrait 4:5 supports two to four slides; Landscape 3:2 locks the carousel to three. Client-side canvas conversion creates exact-size quality-0.86 WebP files and provides a cover-fit safe-zone preview and branded CTA slide.
 - Each published inquiry link includes the CTA slide, slide total, and ratio. `/c/[slug]` clamps these query values, adds the slide badge, and emits a 1200 × 630 carousel OpenGraph image. The public inquiry pipeline prefixes the same slide attribution to notes before forwarding through the existing `/api/catch` handler and retains the `NODE_ENV === 'test'` isolation gate.
 - Added a Social Media Post walkthrough to the Interactive Staff & Owner Guide. No database schema changes or new dependencies. Merged to main in `af5b03b2a6aeffc56b9c18e8418105f37d6b5ee4`; the Vercel production deployment was automatically triggered.
+
+### 2.9.5 Social Media Post Calendar & Archive
+
+- CTA artwork uploaded to the CTA slot is exported cleanly, without overlay text. The alternate standalone CSDA card includes the selected enrolled app, headline, Tap to Inquire button, and destination URL. The studio now includes Studio, Repost Calendar, and Created Archive sub-views.
+- Added Asia/Manila month/list scheduling, due-today/status badges, mark-posted and clone-for-repost actions, `.ics` downloads with `TZID=Asia/Manila`, saved caption/layout reloads, and local-storage fallback. Archive cover data URLs are compressed WebP images capped at 120 KB.
+- Added `public.social_posts` via `supabase/migrations/20261227000000_social_posts.sql` and CRUD through `/api/social-posts`. The migration enables RLS, revokes table access from `PUBLIC`, `anon`, and `authenticated`, grants SELECT/INSERT/UPDATE/DELETE only to the server-side `service_role`, applies a service-role-only policy, and reloads the PostgREST schema. No existing submission or registered-app schema was changed; no new dependencies.
 
 ### 2.8.23 Registrar triage
 
