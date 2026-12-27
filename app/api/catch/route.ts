@@ -19,6 +19,16 @@ function jsonWithCors(body: unknown, status: number, extraHeaders: Record<string
   return NextResponse.json(body, { status, headers: { ...CORS_HEADERS, ...extraHeaders } });
 }
 
+function slideAttribution(payload: Record<string, any>) {
+  const slide = payload.slide;
+  const ratio = payload.ratio;
+  const total = ratio === '3x2' ? 3 : payload.total;
+  if (ratio !== undefined && ratio !== '3x2' && ratio !== '4x5') return null;
+  if (!Number.isInteger(slide) || slide < 1 || slide > 4) return null;
+  if (!Number.isInteger(total) || total < 2 || total > 4 || slide > total) return null;
+  return { slide, total };
+}
+
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -31,6 +41,13 @@ export async function POST(req: NextRequest) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Expected a JSON object');
   } catch {
     return jsonWithCors({ error: 'Expected a JSON object' }, 400);
+  }
+
+  const attribution = slideAttribution(payload);
+  if (attribution) {
+    const existingNotes = typeof payload.notes === 'string' ? payload.notes : '';
+    const notesWithoutPrefix = existingNotes.replace(/^\s*\[SLIDE\s+\d+\s+OF\s+\d+\]\s*/i, '');
+    payload.notes = `[SLIDE ${attribution.slide} OF ${attribution.total}] ${notesWithoutPrefix}`;
   }
 
   const sourceEmail = String(payload.source_email || '').trim().toLowerCase();
